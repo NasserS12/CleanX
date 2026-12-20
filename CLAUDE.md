@@ -51,7 +51,7 @@ After finishing any task (merge, delete, release, fix), update the Status sectio
 
 ### Open issues
 
-- `ruff check .` reports 10 errors with ruff 0.16.7 (B023 ×4, SIM102 ×2, DTZ005, DTZ006, RUF013, EXE001). CI installs an unpinned ruff, so its lint step probably fails too [CHECK].
+- `ruff check .` reports 10 errors with ruff 0.16.7 (B023 ×4, SIM102 ×2, DTZ005, DTZ006, RUF013, EXE001). Confirmed in CI: the last run (2026-09-16, PR from `dev`, `554725c`) failed at the `ruff check .` step; pytest passed. CI installs an unpinned ruff, so the exact errors there may differ.
 - `_run()` in `core/fs_utils.py` has a 60-second timeout that also applies to `apt-get purge`/`autoremove`. Long operations may be interrupted partway and reported as failed [CHECK].
 
 ### Next steps
