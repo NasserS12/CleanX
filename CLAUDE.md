@@ -1,0 +1,62 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+CleanX is an interactive terminal tool (Python 3.10+, Ubuntu/Debian) that scans for and reclaims disk space. Runtime code uses the standard library only; pytest and ruff are the only dev dependencies.
+
+## Commands
+
+```bash
+pip install -r requirements-dev.txt   # pytest + ruff
+python3 main.py                       # run the app (interactive; prompts for sudo)
+python3 -m pytest -v                  # all tests
+python3 -m pytest tests/test_fs_utils_delete_path_content.py::test_delete_symlink   # single test
+ruff check .                          # lint
+```
+
+CI (`.github/workflows/tests.yml`) runs pytest and then `ruff check .` on pushes and PRs to `main`. Ruff is unpinned (`>=0.6`) and `ruff.toml` only sets `ignore`, so the active rules depend on the installed version's defaults.
+
+The app really deletes files and runs `apt-get`/`snap`/`swapoff`. Dry Run is off at startup and can only be enabled from the menu (`9`); there is no CLI flag.
+
+## Architecture
+
+`main.py` is the menu loop. Each menu item calls one entry function in `modules/` (`manage_*`, `clean_*`, `remove_*`), which owns its whole screen: header, scan, report, confirm, execute, `wait_for_enter()`. Modules build on `core/` (state, sudo, filesystem) and `ui/` (colors, prompts, centered printing).
+
+To add a feature, create the module, then update `main.py` in three places: the printed menu, the `valid` choices, and the dispatch chain. If it needs sudo, also add it to the sudo-gated tuple; modules additionally check `state.HAS_SUDO_PERM` themselves.
+
+### Rules that span files
+
+- **Shared state:** use `from core import state` and read `state.IS_DRY_RUN` / `state.HAS_SUDO_PERM`. `from core.state import IS_DRY_RUN` copies the value and goes stale.
+- **Deletions go through `delete_path_content()`** in `core/fs_utils.py`. It enforces the protected-path guard, Dry Run, and sudo. The README promises this holds for every deletion, so don't call `unlink`/`rmtree`/`rm` from modules.
+  - For a directory it deletes only the children unless `delete_root=True`.
+  - The protection check runs before the Dry Run check, so Dry Run reports `[BLOCKED]` accurately. Keep that order.
+  - Symlinks skip the protection check because only the link is removed. Broken symlinks need `is_symlink()`, since `exists()` is False for them.
+  - The home directory is protected by exact match only. Don't add `/root` or the home directory to `_PROTECTED_PREFIXES`; that would block cleaning `~/.cache`.
+- **Mutating commands go through `_run(cmd, use_sudo)`**, which handles Dry Run and returns a bool. It has a 60-second timeout and discards output. Read-only queries call `subprocess` directly, and so still run in Dry Run.
+- **Parsing apt/dpkg output:** pass `env=_apt_env()` to force the C locale; otherwise matching English text silently fails on localized systems.
+- **Home directory:** use `get_user_home()`, not `Path.home()`, so `sudo python3 main.py` targets the invoking user (`SUDO_USER`).
+- **Circular import:** `core/sudo.py` imports `app_logo` from `main` inside `attempt_elevation()`. Keep it local.
+
+### Program removal (`modules/program_removal.py`)
+
+This is the most complex module. It searches APT/Snap/Flatpak, blocks anything that equals or starts with an entry in `_CRITICAL_PACKAGES` (including reverse dependencies), then finds leftover files via XDG paths, `_PKG_ALIASES` (for apps whose folder name differs from the package name), and a word-boundary match on folder names.
+
+## Testing
+
+Tests use `tmp_path` and patch names where they are looked up, e.g. `core.fs_utils.check_sudo_status`, `core.fs_utils._PROTECTED_PREFIXES`, `modules.program_removal.get_user_home`. Patch `check_sudo_status` to return False in real-mode deletion tests; otherwise a cached sudo session makes them run `sudo rm`. Reset `state.IS_DRY_RUN` after changing it, or use `monkeypatch.setattr`.
+
+## Status
+
+After finishing any task (merge, delete, release, fix), update the Status section before ending.
+
+### Open issues
+
+- `ruff check .` reports 10 errors with ruff 0.16.7 (B023 ×4, SIM102 ×2, DTZ005, DTZ006, RUF013, EXE001). Confirmed in CI: the last run (2026-09-16, PR from `dev`, `554725c`) failed at the `ruff check .` step; pytest passed. CI installs an unpinned ruff, so the exact errors there may differ.
+- `_run()` in `core/fs_utils.py` has a 60-second timeout that also applies to `apt-get purge`/`autoremove`. Long operations may be interrupted partway and reported as failed [CHECK].
+
+### Next steps
+
+- Make lint pass: fix the errors, or pin ruff / set explicit rules in `ruff.toml`.
+- Use a longer timeout for package-manager commands in `_run()`.
+- Merge `docs/claude-md` (this file) into `dev`.
+- Merge `dev` into `main`: it is one commit ahead (`554725c`, Ruff config and CI lint step). Fix lint first, since CI runs on PRs to `main`.
