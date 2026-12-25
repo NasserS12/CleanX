@@ -62,7 +62,7 @@ def main_menu() -> None:
 
         menu_width = min(cols() - 4, 68)
         indent = max(0, (cols() - menu_width) // 2)
-        def m(text: str, pad: int = 0) -> None:
+        def m(text: str, pad: int = 0, menu_width: int = menu_width, indent: int = indent) -> None:
             line = " " * pad + text
             plain = re.sub(r'\033\[[0-9;]*m', '', line)
             if len(plain) > menu_width:
@@ -101,8 +101,7 @@ def main_menu() -> None:
             if not state.HAS_SUDO_PERM:
                 print(); center_print(f"{YELLOW}  [!] Action blocked: Sudo privileges required.{RESET}")
                 from ui.terminal import ask_yes_no
-                if ask_yes_no("  [?] Authenticate Sudo right now?"):
-                    if not attempt_elevation(): continue
+                if ask_yes_no("  [?] Authenticate Sudo right now?") and not attempt_elevation(): continue
             if choice == "2": manage_system_cache()
             elif choice == "3": clean_snap_old_versions()
             elif choice == "4": manage_orphaned_packages()

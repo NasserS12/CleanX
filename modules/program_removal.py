@@ -223,9 +223,9 @@ def _search_packages(query: str) -> list[tuple[str, str]]:
         )
         for line in r.stdout.splitlines():
             parts = line.split()
-            if len(parts) >= 1 and parts[0].lower().startswith(q):
-                if len(parts) < 2 or parts[1] == "install":
-                    results.append(("apt", parts[0]))
+            if (len(parts) >= 1 and parts[0].lower().startswith(q)
+                    and (len(parts) < 2 or parts[1] == "install")):
+                results.append(("apt", parts[0]))
     except Exception:
         pass
 

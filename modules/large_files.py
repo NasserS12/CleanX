@@ -86,7 +86,7 @@ def manage_large_files() -> None:
     skip = {'.cache', '.local', '.git', 'venv', '.venv', 'node_modules', 'Downloads'}
     found_files = []
     skipped_dirs = 0
-    now = datetime.now()
+    now = datetime.now().astimezone()
 
     def on_error(err: OSError):
         nonlocal skipped_dirs
@@ -101,7 +101,7 @@ def manage_large_files() -> None:
                     if not fp.is_symlink():
                         stat = fp.stat()
                         sz = stat.st_size
-                        mtime = datetime.fromtimestamp(stat.st_mtime)
+                        mtime = datetime.fromtimestamp(stat.st_mtime, tz=now.tzinfo)
                         age_days = (now - mtime).days
 
                         if sz > min_size_bytes and age_days >= min_age_days:

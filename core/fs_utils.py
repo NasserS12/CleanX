@@ -215,7 +215,7 @@ def delete_path_content(path: Path, delete_root: bool = False) -> bool:
         return False
 
 
-def _find_recursive_targets(root: Path, name_pattern: str, skip_folders: set[str] = None) -> tuple[list[Path], int]:
+def _find_recursive_targets(root: Path, name_pattern: str, skip_folders: set[str] | None = None) -> tuple[list[Path], int]:
     if skip_folders is None:
         skip_folders = {'.cache', '.local', '.git', 'venv', '.venv', 'node_modules', 'Downloads'}
     found: list[Path] = []

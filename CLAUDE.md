@@ -51,12 +51,10 @@ After finishing any task (merge, delete, release, fix), update the Status sectio
 
 ### Open issues
 
-- `ruff check .` reports 10 errors with ruff 0.16.7 (B023 ×4, SIM102 ×2, DTZ005, DTZ006, RUF013, EXE001). Confirmed in CI: the last run (2026-09-16, PR from `dev`, `554725c`) failed at the `ruff check .` step; pytest passed. CI installs an unpinned ruff, so the exact errors there may differ.
 - `_run()` in `core/fs_utils.py` has a 60-second timeout that also applies to `apt-get purge`/`autoremove`. Long operations may be interrupted partway and reported as failed [CHECK].
 
 ### Next steps
 
-- Make lint pass: fix the errors, or pin ruff / set explicit rules in `ruff.toml`.
+- Commit and push the lint fixes on `dev` (all 10 ruff errors are fixed; `ruff check .` passes locally with ruff 0.16.7), then confirm CI passes on PR #1 (`dev` → `main`) [CHECK].
+- Merge PR #1 once CI passes.
 - Use a longer timeout for package-manager commands in `_run()`.
-- Merge `docs/claude-md` (this file) into `dev`.
-- Merge `dev` into `main`: it is one commit ahead (`554725c`, Ruff config and CI lint step). Fix lint first, since CI runs on PRs to `main`.
