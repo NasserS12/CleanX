@@ -4,15 +4,15 @@ execution wrapper (dry-run aware), and deletion helpers.
 Used by nearly every feature module.
 """
 import os
+import re
 import shutil
 import subprocess
-import re
 from pathlib import Path
 
 from core import state
 from core.sudo import check_sudo_status, get_user_home
-from ui.colors import YELLOW, RED, GREEN, BOLD, DIM, RESET
-from ui.terminal import center_print, _divider
+from ui.colors import BOLD, DIM, GREEN, RED, RESET, YELLOW
+from ui.terminal import _divider, center_print
 
 # Directories that must never be deleted, no matter what feature or
 # scan produced the path. Checked against the *resolved* path (i.e.
@@ -215,7 +215,7 @@ def delete_path_content(path: Path, delete_root: bool = False) -> bool:
         return False
 
 
-def _find_recursive_targets(root: Path, name_pattern: str, skip_folders: set[str] = None) -> tuple[list[Path], int]:
+def _find_recursive_targets(root: Path, name_pattern: str, skip_folders: set[str] | None = None) -> tuple[list[Path], int]:
     if skip_folders is None:
         skip_folders = {'.cache', '.local', '.git', 'venv', '.venv', 'node_modules', 'Downloads'}
     found: list[Path] = []
