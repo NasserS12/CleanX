@@ -66,10 +66,12 @@ def _scan_proc_open_paths(root: Path) -> tuple[set[str], bool]:
 
 def _open_paths_lsof(root: Path) -> set[str] | None:
     """Ask lsof (as root, without a password prompt) which files under
-    `root` are open. None if that cannot be determined."""
+    `root` (a directory, or a single file) are open. None if that
+    cannot be determined."""
+    target = ["+D", str(root)] if root.is_dir() else ["--", str(root)]
     try:
         r = subprocess.run(
-            ["sudo", "-n", "lsof", "-w", "-nP", "-Fn", "+D", str(root)],
+            ["sudo", "-n", "lsof", "-w", "-nP", "-Fn", *target],
             capture_output=True, text=True, timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -89,8 +91,31 @@ def _open_paths(root: Path) -> set[str] | None:
     return _open_paths_lsof(root)
 
 
+def _tmp_cutoff() -> float:
+    return time.time() - _TMP_MIN_AGE_DAYS * 24 * 60 * 60
+
+
+def _is_old(st: os.stat_result, cutoff: float) -> bool:
+    """Like systemd-tmpfiles: old only if access, modification and
+    status-change times are all older than the cutoff."""
+    return max(st.st_atime, st.st_mtime, st.st_ctime) <= cutoff
+
+
+def _tmp_file_still_stale(path: Path) -> bool:
+    """Re-check one file right before it is deleted: it must still be
+    a regular file, still old, and not open by any process."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or not _is_old(st, _tmp_cutoff()):
+        return False
+    open_now = _open_paths(path)
+    return open_now is not None and os.path.realpath(path) not in open_now
+
+
 def _find_stale_tmp_files(root: Path) -> tuple[list[Path], int]:
-    """Regular files under `root` not read or modified for
+    """Regular files under `root` not read, modified or changed for
     _TMP_MIN_AGE_DAYS, skipping sockets, FIFOs, symlinks, directories,
     live session/service entries, lock/PID files, open files and other
     filesystems. Finds nothing if open files cannot be checked."""
@@ -98,7 +123,7 @@ def _find_stale_tmp_files(root: Path) -> tuple[list[Path], int]:
     if open_now is None:
         center_print(f"{YELLOW}  [!] Could not check which files in {root} are open. Skipping {root}.{RESET}")
         return [], 0
-    cutoff = time.time() - _TMP_MIN_AGE_DAYS * 24 * 60 * 60
+    cutoff = _tmp_cutoff()
     try:
         root_dev = os.lstat(root).st_dev
     except OSError:
@@ -128,7 +153,7 @@ def _find_stale_tmp_files(root: Path) -> tuple[list[Path], int]:
                 continue
             if not stat.S_ISREG(st.st_mode):
                 continue
-            if max(st.st_atime, st.st_mtime) > cutoff:
+            if not _is_old(st, cutoff):
                 continue
             if os.path.realpath(path) in open_now:
                 continue
@@ -153,7 +178,7 @@ def manage_system_cache() -> None:
     results = scan_described_paths(targets)
     dead_logs, logs_size = _find_dead_logs(Path("/var/log"))
     old_tmp, tmp_size = _find_stale_tmp_files(_TMP_ROOT)
-    results.append({"label": "Old Temporary Files (/tmp)", "path": old_tmp, "desc": f"Files in /tmp unused for {_TMP_MIN_AGE_DAYS}+ days. Sockets, session folders and open files are kept.", "is_important": True, "exists": bool(old_tmp), "size_bytes": tmp_size, "size_fmt": format_size(tmp_size), "is_list": True})
+    results.append({"label": "Old Temporary Files (/tmp)", "path": old_tmp, "desc": f"Files in /tmp unused for {_TMP_MIN_AGE_DAYS}+ days. Sockets, session folders and open files are kept.", "is_important": True, "exists": bool(old_tmp), "size_bytes": tmp_size, "size_fmt": format_size(tmp_size), "is_list": True, "recheck": _tmp_file_still_stale})
     results.append({"label": "Archived System Logs", "path": dead_logs, "desc": "Old versions of system logs (.gz and .old) no longer in use.", "is_important": False, "exists": bool(dead_logs), "size_bytes": logs_size, "size_fmt": format_size(logs_size), "is_list": True})
     total = print_described_table(results)
     if total == 0:
@@ -174,8 +199,16 @@ def manage_system_cache() -> None:
     for r in results:
         if r["exists"] and "APT" not in r["label"]:
             paths = r["path"] if r.get("is_list") else [r["path"]]
-            for t in paths: delete_path_content(Path(t), delete_root=False)
+            recheck = r.get("recheck")
+            kept = 0
+            for t in paths:
+                if recheck and not recheck(Path(t)):
+                    kept += 1
+                    continue
+                delete_path_content(Path(t), delete_root=False)
             center_print(f"    [{GREEN}✓{RESET}]  {r['label']}")
+            if kept:
+                center_print(f"        {YELLOW}{kept} file(s) kept: opened, changed or gone since the scan.{RESET}")
 
     msg = "System structural caches purged successfully." if not state.IS_DRY_RUN else "Dry run complete. No system files were removed."
     print(); center_print(f"{GREEN}  [✓] Success: {msg}{RESET}")

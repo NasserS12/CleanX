@@ -19,6 +19,26 @@ def make_file(path: Path, age_days: float = 30, text: str = "x") -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def ctimes(monkeypatch):
+    """The kernel sets ctime to "now" whenever os.utime() runs, so tests
+    cannot make it old for real. Mock lstat: ctime is the file's mtime,
+    unless a test puts another value for its path in this dict."""
+    overrides: dict[str, float] = {}
+    real_lstat = os.lstat
+
+    def fake_lstat(path, *args, **kwargs):
+        st = real_lstat(path, *args, **kwargs)
+        ctime = overrides.get(str(path), st.st_mtime)
+        return os.stat_result((
+            st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid,
+            st.st_gid, st.st_size, int(st.st_atime), int(st.st_mtime), int(ctime),
+        ))
+
+    monkeypatch.setattr(os, "lstat", fake_lstat)
+    return overrides
+
+
 @pytest.fixture
 def no_open_files(monkeypatch):
     monkeypatch.setattr(sc, "_open_paths", lambda root: set())
@@ -40,6 +60,13 @@ def test_old_regular_file_is_stale_new_one_is_not(tmp_path, no_open_files):
 def test_recently_read_file_is_not_stale(tmp_path, no_open_files):
     f = make_file(tmp_path / "read.txt", age_days=30)
     os.utime(f, (time.time(), time.time() - 30 * DAY))  # atime now
+    assert f not in stale(tmp_path)
+
+
+def test_recently_changed_file_is_not_stale(tmp_path, no_open_files, ctimes):
+    # Like systemd-tmpfiles, a recent ctime (e.g. chmod, rename) keeps the file.
+    f = make_file(tmp_path / "chmodded.txt", age_days=30)
+    ctimes[str(f)] = time.time()
     assert f not in stale(tmp_path)
 
 
@@ -146,6 +173,7 @@ def test_system_cache_deletes_only_stale_tmp_files(monkeypatch):
     monkeypatch.setattr(sc, "scan_described_paths", fake_scan)
     monkeypatch.setattr(sc, "_find_dead_logs", lambda root: ([], 0))
     monkeypatch.setattr(sc, "_find_stale_tmp_files", lambda root: (stale_files, 2048))
+    monkeypatch.setattr(sc, "_tmp_file_still_stale", lambda p: True)
     monkeypatch.setattr(sc, "_run", lambda cmd, use_sudo=False: True)
     monkeypatch.setattr(sc, "delete_path_content", lambda p, delete_root=False: deleted.append(p) or True)
     monkeypatch.setattr(sc, "ask_yes_no", lambda *a, **k: True)
@@ -155,3 +183,66 @@ def test_system_cache_deletes_only_stale_tmp_files(monkeypatch):
 
     assert "/tmp" not in scanned
     assert deleted == stale_files
+
+
+def test_recheck_passes_for_file_still_old_and_closed(tmp_path, no_open_files):
+    f = make_file(tmp_path / "old.txt", age_days=30)
+    assert sc._tmp_file_still_stale(f) is True
+
+
+def test_recheck_fails_for_file_opened_after_scan(tmp_path, monkeypatch):
+    f = make_file(tmp_path / "old.txt", age_days=30)
+    monkeypatch.setattr(sc, "_open_paths", lambda root: {str(f)})
+    assert sc._tmp_file_still_stale(f) is False
+
+
+def test_recheck_fails_when_open_files_cannot_be_checked(tmp_path, monkeypatch):
+    f = make_file(tmp_path / "old.txt", age_days=30)
+    monkeypatch.setattr(sc, "_open_paths", lambda root: None)
+    assert sc._tmp_file_still_stale(f) is False
+
+
+def test_recheck_fails_for_file_modified_after_scan(tmp_path, no_open_files):
+    f = make_file(tmp_path / "old.txt", age_days=30)
+    f.write_text("new data")
+    assert sc._tmp_file_still_stale(f) is False
+
+
+def test_recheck_fails_for_file_replaced_by_symlink(tmp_path, no_open_files):
+    target = make_file(tmp_path / "target.txt", age_days=30)
+    f = tmp_path / "old.txt"
+    f.symlink_to(target)
+    assert sc._tmp_file_still_stale(f) is False
+
+
+def test_recheck_fails_for_file_already_gone(tmp_path, no_open_files):
+    assert sc._tmp_file_still_stale(tmp_path / "missing.txt") is False
+
+
+def test_system_cache_rechecks_each_tmp_file_before_deleting(monkeypatch):
+    a, b = Path("/tmp/old-a.txt"), Path("/tmp/old-b.txt")
+    deleted, checked = [], []
+
+    def fake_scan(targets):
+        for t in targets:
+            t.update({"exists": False, "size_bytes": 0, "size_fmt": "0 B"})
+        return targets
+
+    def fake_recheck(p):
+        checked.append(p)
+        return p != a  # a was opened after the scan
+
+    monkeypatch.setattr(state, "HAS_SUDO_PERM", True)
+    monkeypatch.setattr(sc, "scan_described_paths", fake_scan)
+    monkeypatch.setattr(sc, "_find_dead_logs", lambda root: ([], 0))
+    monkeypatch.setattr(sc, "_find_stale_tmp_files", lambda root: ([a, b], 2048))
+    monkeypatch.setattr(sc, "_tmp_file_still_stale", fake_recheck)
+    monkeypatch.setattr(sc, "_run", lambda cmd, use_sudo=False: True)
+    monkeypatch.setattr(sc, "delete_path_content", lambda p, delete_root=False: deleted.append(p) or True)
+    monkeypatch.setattr(sc, "ask_yes_no", lambda *a, **k: True)
+    monkeypatch.setattr(sc, "wait_for_enter", lambda: None)
+
+    sc.manage_system_cache()
+
+    assert checked == [a, b]
+    assert deleted == [b]
