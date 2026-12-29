@@ -192,8 +192,10 @@ def manage_system_cache() -> None:
     prompt = "Purge all listed systemic core engines and cache layouts?" if not state.IS_DRY_RUN else "Simulate systemic purge?"
     if not ask_yes_no(f"{YELLOW}  [?] {prompt}{RESET}"):
         print(); center_print(f"{YELLOW}  [-] Aborted: Core systemic architecture preserved safely.{RESET}"); wait_for_enter(); return
-    print(); center_print(f"{CYAN}  [1/2] Pruning systemic package databases...{RESET}")
-    _run(['apt-get', 'clean'], True); _run(['apt-get', 'autoremove', '-y'], True)
+    print(); center_print(f"{CYAN}  [1/2] Cleaning APT package archives...{RESET}")
+    # Only the downloaded .deb cache. Removing packages belongs to
+    # Orphaned Package Discovery [4], which shows the list first.
+    _run(['apt-get', 'clean'], True)
     center_print(f"    [{GREEN}✓{RESET}]  APT cleanup complete")
     center_print(f"{CYAN}  [2/2] Executing deep deployment scrub routines...{RESET}")
     for r in results:
