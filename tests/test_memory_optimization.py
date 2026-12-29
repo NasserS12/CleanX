@@ -92,7 +92,7 @@ def test_cycles_exactly_the_active_devices(tmp_path, monkeypatch, commands):
 
 def test_only_reenables_devices_that_were_turned_off(tmp_path, monkeypatch, commands):
     write_proc(tmp_path, monkeypatch, 16 * GIB, 8 * GIB, [
-        "/dev/zram0                              partition\t4194300\t\t0\t\t100",
+        "/dev/zram0                              partition\t4194300\t\t1048576\t\t100",
         "/swap.img                               file\t\t4194300\t\t0\t\t-2",
     ])
 
@@ -115,7 +115,7 @@ def test_no_swap_active_skips_swap_cycle(tmp_path, monkeypatch, commands):
 
 def test_never_uses_swapoff_all(tmp_path, monkeypatch, commands):
     write_proc(tmp_path, monkeypatch, 16 * GIB, 8 * GIB, [
-        "/swap.img                               file\t\t4194300\t\t0\t\t-2",
+        "/swap.img                               file\t\t4194300\t\t1048576\t\t-2",
     ])
     mo.manage_memory_optimization()
     assert not any("-a" in c for c in swap_commands(commands))
@@ -124,8 +124,41 @@ def test_never_uses_swapoff_all(tmp_path, monkeypatch, commands):
 def test_dry_run_executes_nothing(tmp_path, monkeypatch, commands):
     monkeypatch.setattr(state, "IS_DRY_RUN", True)
     write_proc(tmp_path, monkeypatch, 16 * GIB, 8 * GIB, [
-        "/swap.img                               file\t\t4194300\t\t0\t\t-2",
+        "/swap.img                               file\t\t4194300\t\t1048576\t\t-2",
     ])
     mo.manage_memory_optimization()
     # Only the read-only memory snapshot may run in Dry Run.
     assert all(c == ["free", "-h"] for c in commands)
+
+
+def test_zero_used_swap_skips_cycle_and_says_so(tmp_path, monkeypatch, commands, capsys):
+    write_proc(tmp_path, monkeypatch, 16 * GIB, 8 * GIB, [
+        "/swap.img                               file\t\t4194300\t\t0\t\t-2",
+    ])
+    mo.manage_memory_optimization()
+    assert swap_commands(commands) == []
+    assert "nothing to move back into RAM" in capsys.readouterr().out
+
+
+def test_dry_run_reports_no_change_and_skips_new_snapshot(tmp_path, monkeypatch, commands, capsys):
+    monkeypatch.setattr(state, "IS_DRY_RUN", True)
+    write_proc(tmp_path, monkeypatch, 16 * GIB, 8 * GIB, [
+        "/swap.img                               file\t\t4194300\t\t1048576\t\t-2",
+    ])
+    mo.manage_memory_optimization()
+    out = capsys.readouterr().out
+    assert "Dry run complete. Nothing was changed." in out
+    assert "Done." not in out
+    assert "New Memory Snapshot" not in out
+    assert commands.count(["free", "-h"]) == 1
+
+
+def test_real_mode_still_shows_done_and_new_snapshot(tmp_path, monkeypatch, commands, capsys):
+    write_proc(tmp_path, monkeypatch, 16 * GIB, 8 * GIB, [
+        "/swap.img                               file\t\t4194300\t\t1048576\t\t-2",
+    ])
+    mo.manage_memory_optimization()
+    out = capsys.readouterr().out
+    assert "Done." in out
+    assert "New Memory Snapshot" in out
+    assert commands.count(["free", "-h"]) == 2

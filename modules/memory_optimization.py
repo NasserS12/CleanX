@@ -114,13 +114,16 @@ def manage_memory_optimization() -> None:
         center_print(f"{YELLOW}  [!] Could not read /proc/meminfo or /proc/swaps. Swap will not be touched.{RESET}")
 
     fits, needed, available = _swap_fits_in_ram(meminfo, swaps)
-    cycle = bool(swaps) and fits
+    used_swap = sum(s["used_kb"] for s in swaps)
+    cycle = used_swap > 0 and fits
 
     center_print(f"{WHITE}{BOLD}[PROCEDURE:]{RESET}")
     center_print(f"  {DIM}1.{RESET} Synchronize filesystem buffers (Safe-Write)")
     center_print(f"  {DIM}2.{RESET} Drop page cache, dentries and inodes")
     if not swaps:
         center_print(f"  {DIM}3. Cycle swap: skipped, no active swap{RESET}")
+    elif used_swap == 0:
+        center_print(f"  {DIM}3. Cycle swap: skipped, swap is empty, so there is nothing to move back into RAM{RESET}")
     elif not fits:
         center_print(f"  {RED}3. Cycle swap: REFUSED{RESET}")
         center_print(f"     {RED}Needs {format_size(needed * 1024)} of free RAM (used swap + safety margin),"
@@ -141,9 +144,12 @@ def manage_memory_optimization() -> None:
             center_print(f"{CYAN}  [*] Cycling swap (moving data back to RAM)...{RESET}")
             _cycle_swap(swaps)
 
-        center_print(f"\n{GREEN}  [✓] Done.{RESET}")
-        center_print(f"{CYAN}  [*] New Memory Snapshot:{RESET}")
-        subprocess.run(['free', '-h'])
+        if state.IS_DRY_RUN:
+            center_print(f"\n{GREEN}  [✓] Dry run complete. Nothing was changed.{RESET}")
+        else:
+            center_print(f"\n{GREEN}  [✓] Done.{RESET}")
+            center_print(f"{CYAN}  [*] New Memory Snapshot:{RESET}")
+            subprocess.run(['free', '-h'])
     else:
         center_print(f"\n{YELLOW}  [-] Optimization aborted.{RESET}")
 
