@@ -32,16 +32,33 @@ from ui.terminal import (
     wait_for_enter,
 )
 
+# Exact package names (":arch" is ignored). Packages that merely start
+# with one of these names (python3-pip, bash-completion, dbus-x11) are
+# not critical. A package whose removal would also pull out one of
+# these is still blocked: the APT simulation lists every package that
+# would go, and each one is checked here.
 _CRITICAL_PACKAGES: set[str] = {
-    "linux-base", "linux-image", "linux-headers", "grub", "grub2",
-    "grub-common", "grub-pc", "grub-efi", "systemd", "systemd-sysv",
+    "linux-base", "grub", "grub2", "grub2-common", "shim",
+    "systemd", "systemd-sysv", "systemd-boot", "systemd-boot-efi",
+    "systemd-cryptsetup", "systemd-resolved",
+    "initramfs-tools", "initramfs-tools-core", "initramfs-tools-bin",
+    "dracut", "dracut-core", "dracut-install",
     "init", "udev", "dbus", "libc6", "libc-bin", "apt", "dpkg",
     "bash", "coreutils", "util-linux", "mount", "sudo", "passwd",
+    "sudo-rs",  # provides sudo on newer Ubuntu (checked on 26.04)
     "login", "adduser", "base-files", "base-passwd", "sysvinit-utils",
-    "python3", "python3-minimal", "libpython3", "network-manager",
+    "python3", "python3-minimal", "network-manager",
     "ifupdown", "iproute2", "openssh-server", "openssh-client",
-    "gnome-shell", "ubuntu-desktop", "xorg", "xserver-xorg",
+    "gnome-shell", "ubuntu-minimal", "ubuntu-desktop",
+    "ubuntu-desktop-minimal", "xorg", "xserver-xorg",
 }
+
+# Families where every member is critical: kernels and their modules
+# (any version or flavour), and the GRUB and shim bootloader packages.
+# Each entry ends with "-" so it cannot match an unrelated name.
+_CRITICAL_PREFIXES: tuple[str, ...] = (
+    "linux-image-", "linux-modules-", "grub-", "shim-",
+)
 
 # Extra folder names (relative to ~/.config, ~/.local/share, ~/.cache
 # and ~ as a hidden dir) for programs whose data folder differs from
@@ -92,7 +109,7 @@ _PM_LABELS: dict[str, str] = {
 
 def _is_critical_package(name: str) -> bool:
     name = name.split(":")[0]  # libc6:i386 is as critical as libc6
-    return name in _CRITICAL_PACKAGES or any(name.startswith(cp) for cp in _CRITICAL_PACKAGES)
+    return name in _CRITICAL_PACKAGES or name.startswith(_CRITICAL_PREFIXES)
 
 
 def _simulate_apt_purge(pkg: str, autoremove: bool) -> tuple[list[str], list[str]] | None:

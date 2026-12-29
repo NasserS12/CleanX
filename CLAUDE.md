@@ -39,7 +39,7 @@ To add a feature, create the module, then update `main.py` in three places: the 
 
 ### Program removal (`modules/program_removal.py`)
 
-This is the most complex module. It searches APT/Snap/Flatpak, blocks anything that equals or starts with an entry in `_CRITICAL_PACKAGES` (including reverse dependencies), then finds leftover files via XDG paths, `_PKG_ALIASES` (for apps whose folder name differs from the package name), and a word-boundary match on folder names.
+This is the most complex module. It searches APT/Snap/Flatpak, blocks any package that is in `_CRITICAL_PACKAGES` (exact names) or starts with an entry of `_CRITICAL_PREFIXES` (kernels, kernel modules, GRUB, shim), including every package the APT simulation would also remove, then finds leftover files via XDG paths, `_PKG_ALIASES` (for apps whose folder name differs from the package name), and a word-boundary match on folder names.
 
 ## Testing
 
@@ -68,5 +68,6 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
   - Done: P1 #7, `_PKG_ALIASES` is keyed by real package names, `-stable` maps to the base folder, and the name search no longer matches other channels or forks (`-beta`, ` - OSS`). Brave, Vivaldi, Edge and Opera package names are not in this machine's APT sources [CHECK].
   - Done: P1 #8, every `apt-get autoremove` uses `--purge`; Orphaned Package Discovery lists packages from the `Remv`/`Purg` lines of `apt-get -s` instead of the `*`-marked header list.
   - Done: P1 #9, Program Deep Removal simulates `apt-get -s purge [--autoremove] <pkg>` (C locale), shows every package removed or installed, hard-blocks if any is critical, then runs that same single command.
-  - Next: P1 #10, `_CRITICAL_PACKAGES` as exact names plus a small prefix list. Keep `ubuntu-desktop-minimal` blocked: today it is only blocked through the `ubuntu-desktop` prefix, and purging `alsa-base` on this machine would remove it.
+  - Done: P1 #10, `_CRITICAL_PACKAGES` holds exact names; only `linux-image-`, `linux-modules-`, `grub-` and `shim-` are prefixes. `python3-pip`, `bash-completion`, `dbus-x11` etc. are no longer blocked; their dependents are still caught by the APT simulation. Added `ubuntu-desktop-minimal`, `ubuntu-minimal`, `shim`, `sudo-rs`, the initramfs builders (`dracut*`, `initramfs-tools*`), `systemd-boot`, `systemd-cryptsetup` and `systemd-resolved`. Old kernels in `rc` state stay blocked (P2 A).
+  - Next: P1 #11, User Cache Sweeper snap cache paths (`~/snap/<app>/...`).
 - v2.0.0: P2 new features; update README to match.
