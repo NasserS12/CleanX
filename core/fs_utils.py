@@ -207,7 +207,7 @@ def delete_path_content(path: Path, delete_root: bool = False) -> bool:
     # symlink itself is still there on disk. Without the extra
     # `or path.is_symlink()` check, this function would silently no-op
     # on every broken symlink passed to it — which is exactly the
-    # "Broken System Symlinks" cleanup feature's main use case. This
+    # "Broken Symlinks in Home Folder" cleanup's main use case. This
     # was a pre-existing bug in the original single-file version,
     # discovered while testing the protected-path fix below.
     if not path.exists() and not path.is_symlink():

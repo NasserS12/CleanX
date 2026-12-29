@@ -1,4 +1,5 @@
 """Module [1]: User Cache Sweeper."""
+import os
 from pathlib import Path
 
 from core import state
@@ -10,8 +11,15 @@ from core.fs_utils import (
     scan_described_paths,
 )
 from core.sudo import get_user_home
-from ui.colors import CYAN, GREEN, RED, RESET, YELLOW
-from ui.terminal import ask_yes_no, center_print, clear_screen, header, wait_for_enter
+from ui.colors import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW
+from ui.terminal import (
+    ask_selection,
+    ask_yes_no,
+    center_print,
+    clear_screen,
+    header,
+    wait_for_enter,
+)
 
 
 def _cache_targets(home: Path) -> list[dict]:
@@ -35,6 +43,28 @@ def _cache_targets(home: Path) -> list[dict]:
     ]
 
 
+def _is_broken_link(path: Path) -> bool:
+    return path.is_symlink() and not path.exists()
+
+
+def _print_dead_links(links: list[Path], home: Path) -> None:
+    """Number each broken link and show where it points. They are never
+    part of the cache wipe: a dangling link can be intentional (a
+    project's build output, a Wine prefix drive that is not mounted)."""
+    center_print(f"{BOLD}{YELLOW}Broken Symlinks in Home Folder (only the ones you choose){RESET}")
+    center_print(f"{DIM}Links whose target is missing. Deleting one removes only the link.{RESET}")
+    print()
+    for i, link in enumerate(links, 1):
+        try:
+            target = os.readlink(link)
+        except OSError:
+            target = "?"
+        shown = f"~/{link.relative_to(home)}" if link.is_relative_to(home) else str(link)
+        print(f"    {i:>3}.  {shown}")
+        print(f"          {DIM}→ {target}{RESET}")
+    print()
+
+
 def manage_user_cache() -> None:
     clear_screen(); header("User Cache Sweeper")
     home = get_user_home()
@@ -50,13 +80,18 @@ def manage_user_cache() -> None:
     opt_in = [r for r in scan_described_paths(opt_in_targets) if r["exists"]]
     pyc_paths, pyc_size = _find_recursive_targets(home, "__pycache__")
     results.append({"label": "Python Bytecode Junk", "path": pyc_paths, "desc": "Recursive __pycache__ clusters found in your project folders.", "is_important": False, "exists": bool(pyc_paths), "size_bytes": pyc_size, "size_fmt": format_size(pyc_size), "is_list": True})
-    dead_links, _ = _find_recursive_targets(home, "broken_symlinks")
-    results.append({"label": "Broken System Symlinks", "path": dead_links, "desc": "Dead shortcuts pointing to non-existent file locations.", "is_important": True, "exists": bool(dead_links), "size_bytes": 0, "size_fmt": f"{len(dead_links)} links", "is_list": True})
+    # snapd manages the links under ~/snap (<app>/current -> revision,
+    # <rev>/.themes -> /snap/<app>/<rev>/...); they only resolve inside
+    # the snap, so they look broken from here but are not junk.
+    snap_dir = home / "snap"
+    dead_links = sorted(p for p in _find_recursive_targets(home, "broken_symlinks")[0] if not p.is_relative_to(snap_dir))
     total = print_described_table(results, title=f"Target Profile: {CYAN}{home}{RESET}")
-    has_cache = total > 0 or any(r["label"] == "Broken System Symlinks" and r["exists"] for r in results)
+    has_cache = total > 0
     if opt_in:
         print_described_table(opt_in, title=f"{YELLOW}Personal data (not cache, only if you choose it){RESET}")
-    if not has_cache and not opt_in:
+    if dead_links:
+        _print_dead_links(dead_links, home)
+    if not has_cache and not opt_in and not dead_links:
         center_print(f"{GREEN}  [✓] Clean: No cache clutter detected.{RESET}"); wait_for_enter(); return
 
     if state.IS_DRY_RUN:
@@ -73,6 +108,16 @@ def manage_user_cache() -> None:
         verb = "Delete" if not state.IS_DRY_RUN else "Simulate deleting"
         if ask_yes_no(f"{YELLOW}  [?] {verb} {r['label']} ({r['size_fmt']})?{RESET}", default_no=True):
             chosen.append(r)
+    if dead_links:
+        verb = "Delete" if not state.IS_DRY_RUN else "Simulate deleting"
+        picked = ask_selection(f"{YELLOW}  [?] {verb} which broken symlinks?{RESET}", len(dead_links))
+        links = [dead_links[i] for i in picked]
+        kept = [p for p in links if not _is_broken_link(p)]
+        if kept:
+            center_print(f"{DIM}       {len(kept)} link(s) kept: no longer broken or gone since the scan.{RESET}")
+        links = [p for p in links if p not in kept]
+        if links:
+            chosen.append({"label": f"Broken Symlinks in Home Folder ({len(links)} chosen)", "path": links, "is_list": True})
 
     if chosen:
         print(); center_print(f"{CYAN}  [*] {'Erasing' if not state.IS_DRY_RUN else 'Simulating erasure of'} files...{RESET}")
