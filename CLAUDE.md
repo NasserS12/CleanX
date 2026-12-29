@@ -69,5 +69,6 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
   - Done: P1 #8, every `apt-get autoremove` uses `--purge`; Orphaned Package Discovery lists packages from the `Remv`/`Purg` lines of `apt-get -s` instead of the `*`-marked header list.
   - Done: P1 #9, Program Deep Removal simulates `apt-get -s purge [--autoremove] <pkg>` (C locale), shows every package removed or installed, hard-blocks if any is critical, then runs that same single command.
   - Done: P1 #10, `_CRITICAL_PACKAGES` holds exact names; only `linux-image-`, `linux-modules-`, `grub-` and `shim-` are prefixes. `python3-pip`, `bash-completion`, `dbus-x11` etc. are no longer blocked; their dependents are still caught by the APT simulation. Added `ubuntu-desktop-minimal`, `ubuntu-minimal`, `shim`, `sudo-rs`, the initramfs builders (`dracut*`, `initramfs-tools*`), `systemd-boot`, `systemd-cryptsetup` and `systemd-resolved`. Old kernels in `rc` state stay blocked (P2 A).
-  - Next: P1 #11, User Cache Sweeper snap cache paths (`~/snap/<app>/...`).
+  - Done: P1 #11, User Cache Sweeper no longer lists the nonexistent `~/snap/common/.cache`; it cleans the Firefox and Brave caches in both layouts (deb `~/.cache/...`, snap `~/snap/<app>/common/.cache/...`, the snap's `XDG_CACHE_HOME`). The rest of a snap's `common/.cache` is left alone.
+  - Next: P1 #12, rename "Broken System Symlinks" and make deleting broken symlinks a per-link choice.
 - v2.0.0: P2 new features; update README to match.

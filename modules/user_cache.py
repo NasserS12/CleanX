@@ -14,20 +14,31 @@ from ui.colors import CYAN, GREEN, RED, RESET, YELLOW
 from ui.terminal import ask_yes_no, center_print, clear_screen, header, wait_for_enter
 
 
-def manage_user_cache() -> None:
-    clear_screen(); header("User Cache Sweeper")
-    home = get_user_home()
-    targets = [
+def _cache_targets(home: Path) -> list[dict]:
+    """Cache folders that are wiped together. A snap app's
+    XDG_CACHE_HOME is ~/snap/<app>/common/.cache, so a snap browser
+    keeps its cache there instead of under ~/.cache. Only the
+    browser's own cache folder is listed: the rest of that folder
+    (gio-modules, fontconfig, ...) is runtime state the snap's
+    launcher manages."""
+    return [
         {"label": "Node Package Manager (npm)", "path": str(home / ".npm"), "desc": "Download cache for Javascript development libraries.", "is_important": False},
         {"label": "User Temporary Staging", "path": str(home / "tmp"), "desc": "Personal temporary folder for miscellaneous user data.", "is_important": False},
-        {"label": "Snap Execution Cache", "path": str(home / "snap/common/.cache"), "desc": "Cached assets specifically for Snap package operations.", "is_important": True},
         {"label": "VS Code Interface Cache", "path": str(home / ".config/Code/Cache"), "desc": "Temporary Electron UI files for Visual Studio Code.", "is_important": False},
         {"label": "VS Code Script Cache", "path": str(home / ".config/Code/CachedData"), "desc": "Compiled script versions for faster VS Code launch.", "is_important": False},
         {"label": "VS Code Extension Cache", "path": str(home / ".vscode/extensions/.cache"), "desc": "Metadata and cached assets for your IDE plugins.", "is_important": False},
         {"label": "Firefox Web Cache", "path": str(home / ".cache/mozilla/firefox"), "desc": "Stored website snapshots and assets from Firefox.", "is_important": False},
+        {"label": "Firefox Web Cache (Snap)", "path": str(home / "snap/firefox/common/.cache/mozilla/firefox"), "desc": "Stored website snapshots and assets from the Firefox snap.", "is_important": False},
         {"label": "Chrome Web Cache", "path": str(home / ".cache/google-chrome"), "desc": "Stored website snapshots and assets from Chrome.", "is_important": False},
         {"label": "Brave Web Cache", "path": str(home / ".cache/BraveSoftware/Brave-Browser"), "desc": "Stored website snapshots and assets from Brave.", "is_important": False},
+        {"label": "Brave Web Cache (Snap)", "path": str(home / "snap/brave/common/.cache/BraveSoftware/Brave-Browser"), "desc": "Stored website snapshots and assets from the Brave snap.", "is_important": False},
     ]
+
+
+def manage_user_cache() -> None:
+    clear_screen(); header("User Cache Sweeper")
+    home = get_user_home()
+    targets = _cache_targets(home)
     # Personal data, not cache: never part of the cache wipe, each one
     # is offered separately and defaults to No.
     opt_in_targets = [
