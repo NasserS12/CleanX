@@ -62,5 +62,7 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
   - Done: P0 #2, System Cache Sweeper only deletes regular files in `/tmp` whose atime, mtime and ctime are all 10+ days old, and re-checks each file right before deleting it; it skips sockets, FIFOs, symlinks, session/service entries, lock/PID files, open files and other filesystems, and skips `/tmp` entirely if open files cannot be checked.
   - Done: P0 #3, System Cache Sweeper no longer runs `apt-get autoremove -y`; it only runs `apt-get clean`.
   - Done: P0 #4, `_PKG_ALIASES` no longer lists shared vendor folders (`Google`, `mozilla`, `BraveSoftware`); tests in `tests/test_program_removal_aliases.py` fail if an alias is a shared parent or overlaps another program's alias.
-  - Next: P0 #5, make `.bash_history` and the Trash opt-in in User Cache Sweeper.
+  - Done: P0 #5, User Cache Sweeper no longer wipes `~/.bash_history` or the Trash with the caches; each is a separate prompt that defaults to No.
+  - P0 is complete. Next: P1 #6, let Program Deep Removal select packages in `rc` state and run a residual-only scan by name.
+  - Agreed: P1 #7 also fixes the name search matching other channels and forks (`google-chrome` matches `google-chrome-beta`, `code` matches `code - oss`).
 - v2.0.0: P2 new features; update README to match.
