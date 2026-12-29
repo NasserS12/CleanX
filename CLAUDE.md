@@ -59,5 +59,6 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
 
 - v1.2.0: P0 safety fixes, then P1 bug fixes. Menu numbers must not change.
   - Done: P0 #1, RAM & Swap Reset refuses `swapoff` when used swap plus a margin does not fit in `MemAvailable`, and cycles exactly the devices in `/proc/swaps`. Not yet tried on a real zram system [CHECK].
-  - Next: P0 #2, safe `/tmp` cleanup in System Cache Sweeper.
+  - Done: P0 #2, System Cache Sweeper only deletes regular files in `/tmp` unused for 10+ days; it skips sockets, FIFOs, symlinks, session/service entries, lock/PID files, open files and other filesystems, and skips `/tmp` entirely if open files cannot be checked.
+  - Next: P0 #3, remove the hidden `apt-get autoremove -y` from System Cache Sweeper.
 - v2.0.0: P2 new features; update README to match.
