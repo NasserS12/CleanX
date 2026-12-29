@@ -35,14 +35,22 @@ _CRITICAL_PACKAGES: set[str] = {
     "gnome-shell", "ubuntu-desktop", "xorg", "xserver-xorg",
 }
 
+# Extra folder names (relative to ~/.config, ~/.local/share, ~/.cache
+# and ~ as a hidden dir) for programs whose data folder differs from
+# the package name. Never list a vendor folder shared by several
+# programs (~/.config/Google also holds Android Studio; ~/.mozilla holds
+# the Firefox profile next to folders such as native-messaging-hosts
+# that other Mozilla apps use): point at the program's own subfolder
+# instead, e.g. "mozilla/firefox" (~/.mozilla/firefox, and the XDG
+# location ~/.config/mozilla/firefox).
 _PKG_ALIASES: dict[str, list[str]] = {
-    "brave":            ["BraveSoftware", "brave", "brave-browser"],
-    "brave-browser":    ["BraveSoftware", "brave", "brave-browser"],
-    "google-chrome":    ["google-chrome", "google", "Google"],
+    "brave":            ["BraveSoftware/Brave-Browser", "brave", "brave-browser"],
+    "brave-browser":    ["BraveSoftware/Brave-Browser", "brave", "brave-browser"],
+    "google-chrome":    ["google-chrome"],
     "chromium":         ["chromium", "chromium-browser"],
     "chromium-browser": ["chromium", "chromium-browser"],
-    "firefox":          ["firefox", "mozilla", "Mozilla"],
-    "thunderbird":      ["thunderbird", "Thunderbird", "mozilla"],
+    "firefox":          ["firefox", "mozilla/firefox"],
+    "thunderbird":      ["thunderbird", "Thunderbird"],
     "vlc":              ["vlc"],
     "gimp":             ["GIMP", "gimp"],
     "libreoffice":      ["libreoffice", "LibreOffice"],

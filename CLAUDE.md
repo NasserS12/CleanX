@@ -61,5 +61,6 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
   - Done: P0 #1, RAM & Swap Reset refuses `swapoff` when used swap plus a margin does not fit in `MemAvailable`, and cycles exactly the devices in `/proc/swaps`. Not yet tried on a real zram system [CHECK].
   - Done: P0 #2, System Cache Sweeper only deletes regular files in `/tmp` whose atime, mtime and ctime are all 10+ days old, and re-checks each file right before deleting it; it skips sockets, FIFOs, symlinks, session/service entries, lock/PID files, open files and other filesystems, and skips `/tmp` entirely if open files cannot be checked.
   - Done: P0 #3, System Cache Sweeper no longer runs `apt-get autoremove -y`; it only runs `apt-get clean`.
-  - Next: P0 #4, precise `_PKG_ALIASES` paths in Program Deep Removal (no shared parent folders like `~/.config/Google` or `~/.mozilla`).
+  - Done: P0 #4, `_PKG_ALIASES` no longer lists shared vendor folders (`Google`, `mozilla`, `BraveSoftware`); tests in `tests/test_program_removal_aliases.py` fail if an alias is a shared parent or overlaps another program's alias.
+  - Next: P0 #5, make `.bash_history` and the Trash opt-in in User Cache Sweeper.
 - v2.0.0: P2 new features; update README to match.
