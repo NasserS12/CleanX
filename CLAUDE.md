@@ -49,12 +49,13 @@ Tests use `tmp_path` and patch names where they are looked up, e.g. `core.fs_uti
 
 After finishing any task (merge, delete, release, fix), update the Status section before ending.
 
+v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happens on `release/v1.2.0`.
+
 ### Open issues
 
 - `_run()` in `core/fs_utils.py` has a 60-second timeout that also applies to `apt-get purge`/`autoremove`. Long operations may be interrupted partway and reported as failed [CHECK].
 
 ### Next steps
 
-- Release v1.1.1 (baseline, no behavior change): merge the `release/v1.1.1` PR into `main`, tag the merge commit `v1.1.1`, create the GitHub Release.
 - v1.2.0: P0 safety fixes, then P1 bug fixes. Menu numbers must not change.
 - v2.0.0: P2 new features; update README to match.
