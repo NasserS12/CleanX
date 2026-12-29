@@ -55,6 +55,6 @@ After finishing any task (merge, delete, release, fix), update the Status sectio
 
 ### Next steps
 
-- Commit and push the lint fixes on `dev` (all 10 ruff errors are fixed; `ruff check .` passes locally with ruff 0.16.7), then confirm CI passes on PR #1 (`dev` → `main`) [CHECK].
-- Merge PR #1 once CI passes.
-- Use a longer timeout for package-manager commands in `_run()`.
+- Release v1.1.1 (baseline, no behavior change): merge the `release/v1.1.1` PR into `main`, tag the merge commit `v1.1.1`, create the GitHub Release.
+- v1.2.0: P0 safety fixes, then P1 bug fixes. Menu numbers must not change.
+- v2.0.0: P2 new features; update README to match.
