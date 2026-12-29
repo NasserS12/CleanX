@@ -1,0 +1,127 @@
+import subprocess
+
+import pytest
+
+from core import state
+from modules import program_removal as pr
+
+# Real `dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n'` lines
+# from a system with removed-but-not-purged packages.
+DPKG_STATUS = (
+    "ii  vlc\n"
+    "rc  evolution\n"
+    "rc  evolution-common\n"
+    "rc  bogofilter\n"
+    "rc  firefox\n"
+    "rc  grub-pc\n"
+    "rc  libgl1:i386\n"
+    "iU  half-configured-pkg\n"
+)
+
+
+@pytest.fixture
+def system(monkeypatch, tmp_path):
+    """Fake package managers and home folder. Records every command."""
+    calls, run_cmds = [], []
+
+    def fake_run(cmd, *args, **kwargs):
+        calls.append(list(cmd))
+        if cmd[:2] == ["dpkg-query", "-W"] and "db:Status-Abbrev" in cmd[2]:
+            return subprocess.CompletedProcess(cmd, 0, DPKG_STATUS, "")
+        if cmd[:2] == ["snap", "list"]:
+            return subprocess.CompletedProcess(cmd, 0, "Name Version Rev Tracking Publisher Notes\nfirefox 146.0 7000 latest/stable mozilla** -\n", "")
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(pr, "_run", lambda cmd, use_sudo=False: run_cmds.append(cmd) or True)
+    monkeypatch.setattr(pr, "get_user_home", lambda: tmp_path)
+    monkeypatch.setattr(pr, "wait_for_enter", lambda: None)
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+    monkeypatch.setattr(state, "HAS_SUDO_PERM", True)
+    monkeypatch.setattr(state, "IS_DRY_RUN", False)
+    return {"calls": calls, "run": run_cmds, "home": tmp_path}
+
+
+def type_in(monkeypatch, *lines):
+    it = iter(lines)
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(it, ""))
+
+
+def answer_yes(monkeypatch, answer=True):
+    asked = []
+    monkeypatch.setattr(pr, "ask_yes_no", lambda p, default_no=True: asked.append(p) or answer)
+    return asked
+
+
+def test_search_offers_removed_packages_with_config_left(system):
+    found = pr._search_packages("evo")
+    assert ("apt-rc", "evolution") in found
+    assert ("apt-rc", "evolution-common") in found
+
+
+def test_search_still_offers_installed_and_skips_broken_states(system):
+    assert ("apt", "vlc") in pr._search_packages("vlc")
+    assert pr._search_packages("half") == []
+
+
+def test_search_keeps_foreign_arch_name(system):
+    assert ("apt-rc", "libgl1:i386") in pr._search_packages("libgl")
+
+
+def test_search_lists_rc_deb_and_installed_snap_separately(system):
+    found = pr._search_packages("firefox")
+    assert ("apt-rc", "firefox") in found
+    assert ("snap", "firefox") in found
+
+
+def test_removed_package_is_purged_without_autoremove_or_rdepends(system, monkeypatch):
+    (system["home"] / ".config" / "evolution").mkdir(parents=True)
+    type_in(monkeypatch, "bogofilter")
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == [["apt-get", "purge", "-y", "bogofilter"]]
+    assert not any(c[:2] == ["apt-cache", "rdepends"] for c in system["calls"])
+
+
+def test_choice_keeps_the_package_manager_picked(system, monkeypatch):
+    # firefox is an rc deb AND an installed snap; picking the snap must
+    # remove the snap, not purge the deb.
+    type_in(monkeypatch, "firefox")
+    found = pr._search_packages("firefox")
+    snap_index = found.index(("snap", "firefox")) + 1
+    monkeypatch.setattr(pr, "ask_choice", lambda options: str(snap_index))
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert ["snap", "remove", "--purge", "firefox"] in system["run"]
+    assert ["apt-get", "purge", "-y", "firefox"] not in system["run"]
+
+
+def test_removed_bootloader_package_is_still_blocked(system, monkeypatch):
+    type_in(monkeypatch, "grub-pc")
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == []
+
+
+def test_unknown_name_offers_residual_only_scan(system, monkeypatch):
+    leftover = system["home"] / ".config" / "vivaldi"
+    leftover.mkdir(parents=True)
+    deleted = []
+    monkeypatch.setattr(pr, "delete_path_content", lambda p, delete_root=False: deleted.append(p) or True)
+    type_in(monkeypatch, "vivaldi")
+    asked = answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert any("leftover files" in p for p in asked)
+    assert leftover in deleted
+    assert system["run"] == []  # no package command for a name-only scan
+
+
+def test_declining_residual_only_scan_changes_nothing(system, monkeypatch):
+    (system["home"] / ".config" / "vivaldi").mkdir(parents=True)
+    deleted = []
+    monkeypatch.setattr(pr, "delete_path_content", lambda p, delete_root=False: deleted.append(p) or True)
+    type_in(monkeypatch, "vivaldi", "")
+    answer_yes(monkeypatch, answer=False)
+    pr.remove_program_and_residuals()
+    assert deleted == []
+    assert system["run"] == []

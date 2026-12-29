@@ -67,49 +67,15 @@ _PKG_ALIASES: dict[str, list[str]] = {
 }
 
 
-def _detect_package_manager(pkg: str) -> str | None:
-    """
-    Returns the package manager that owns the package:
-    'apt', 'snap', 'flatpak', or None if not found.
-
-    For flatpak: pkg may be a full app-ID (e.g. com.mitchellh.micro)
-    or a short name (e.g. micro). We match against the last dotted
-    component so both forms are recognised correctly.
-    """
-    try:
-        r = subprocess.run(
-            ["dpkg-query", "-W", "-f=${Status}", pkg],
-            capture_output=True, text=True, timeout=10
-        )
-        if r.returncode == 0 and "install ok installed" in r.stdout:
-            return "apt"
-    except Exception:
-        pass
-
-    try:
-        r = subprocess.run(["snap", "list", pkg], capture_output=True, text=True, timeout=10)
-        if r.returncode == 0 and pkg in r.stdout:
-            return "snap"
-    except Exception:
-        pass
-
-    try:
-        r = subprocess.run(
-            ["flatpak", "list", "--app", "--columns=application"],
-            capture_output=True, text=True, timeout=10
-        )
-        if r.returncode == 0:
-            pkg_lower = pkg.lower()
-            for line in r.stdout.splitlines():
-                app_id = line.strip()
-                if not app_id:
-                    continue
-                short = app_id.split(".")[-1].lower()
-                if app_id.lower() == pkg_lower or short == pkg_lower:
-                    return "flatpak"
-    except Exception:
-        pass
-    return None
+# How each package manager is shown to the user. "apt-rc" is an APT
+# package that was removed but whose system config files are still
+# there (dpkg status "rc").
+_PM_LABELS: dict[str, str] = {
+    "apt":     "APT",
+    "apt-rc":  "APT, removed, config files left",
+    "snap":    "SNAP",
+    "flatpak": "FLATPAK",
+}
 
 
 def _get_apt_reverse_deps(pkg: str) -> list[str]:
@@ -219,21 +185,28 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
 
 
 def _search_packages(query: str) -> list[tuple[str, str]]:
-    """Search all package managers for installed packages with names containing *query*.
-    Returns a sorted list of (pm_name, package_name)."""
+    """Search all package managers for packages whose name starts with
+    *query*: installed ones, and APT packages removed with their config
+    files left ("apt-rc"). Returns a sorted list of (pm, package_name)."""
     results: list[tuple[str, str]] = []
     q = query.lower()
 
     try:
+        # db:Status-Abbrev is not translated, so this needs no locale fix.
+        # The 2nd letter is the state: "i" installed, "c" only config
+        # files left (removed, not purged). Other states are skipped.
         r = subprocess.run(
-            ["dpkg", "--get-selections"],
+            ["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${binary:Package}\n"],
             capture_output=True, text=True, timeout=15
         )
         for line in r.stdout.splitlines():
             parts = line.split()
-            if (len(parts) >= 1 and parts[0].lower().startswith(q)
-                    and (len(parts) < 2 or parts[1] == "install")):
-                results.append(("apt", parts[0]))
+            if len(parts) != 2 or len(parts[0]) < 2 or not parts[1].lower().startswith(q):
+                continue
+            if parts[0][1] == "i":
+                results.append(("apt", parts[1]))
+            elif parts[0][1] == "c":
+                results.append(("apt-rc", parts[1]))
     except Exception:
         pass
 
@@ -314,20 +287,22 @@ def remove_program_and_residuals() -> None:
         candidates = _search_packages(raw)
 
         if not candidates:
-            center_print(f"{RED}  [✗] No installed packages match '{raw}'.{RESET}")
-            time.sleep(2)
+            center_print(f"{YELLOW}  [!] No installed or removed package matches '{raw}'.{RESET}")
+            if ask_yes_no(f"{YELLOW}  [?] Scan your home folder for leftover files named '{raw}' instead?{RESET}"):
+                candidates = [(None, raw)]
+                break
             continue
 
         break
 
     if len(candidates) == 1:
-        pkg = candidates[0][1]
-        center_print(f"  {GREEN}[✓]{RESET}  Found: {BOLD}{pkg}{RESET}")
+        pm, pkg = candidates[0]
+        center_print(f"  {GREEN}[✓]{RESET}  {'Found' if pm else 'Name'}: {BOLD}{pkg}{RESET}")
         print()
     else:
         center_print(f"{YELLOW}  [!] Multiple packages matching '{raw}':{RESET}\n")
         for i, (pm, name) in enumerate(candidates, 1):
-            center_print(f"  {GREEN}{BOLD}[{i}]{RESET}  {name:<35}  {DIM}({pm.upper()}){RESET}")
+            center_print(f"  {GREEN}{BOLD}[{i}]{RESET}  {name:<35}  {DIM}({_PM_LABELS[pm]}){RESET}")
         print()
         center_print(f"  {RED}{BOLD}[0]{RESET}  Cancel")
         print()
@@ -336,7 +311,7 @@ def remove_program_and_residuals() -> None:
             center_print(f"{YELLOW}  [-] Cancelled.{RESET}")
             wait_for_enter()
             return
-        pkg = candidates[int(choice) - 1][1]
+        pm, pkg = candidates[int(choice) - 1]
         print()
         center_print(f"  {GREEN}[✓]{RESET}  Selected: {BOLD}{pkg}{RESET}")
         print()
@@ -351,13 +326,12 @@ def remove_program_and_residuals() -> None:
     center_print(f"{CYAN}  [*] Analyzing '{pkg}'...{RESET}")
     print()
 
-    pm = _detect_package_manager(pkg)
     if pm is None:
-        center_print(f"{YELLOW}  [!] '{pkg}' is not installed via APT, Snap, or Flatpak.{RESET}")
-        center_print(f"{DIM}       Proceeding to scan for residual files only...{RESET}")
+        center_print(f"{YELLOW}  [!] '{pkg}' is not a package known to APT, Snap, or Flatpak.{RESET}")
+        center_print(f"{DIM}       Scanning for residual files only...{RESET}")
         print()
     else:
-        center_print(f"  {GREEN}[✓]{RESET}  Found via {BOLD}{pm.upper()}{RESET}")
+        center_print(f"  {GREEN}[✓]{RESET}  Found via {BOLD}{_PM_LABELS[pm]}{RESET}")
         print()
 
     critical_rdeps: list[str] = []
@@ -402,7 +376,8 @@ def remove_program_and_residuals() -> None:
 
     center_print(f"{CYAN}  [*] Scanning for residual files and directories...{RESET}")
     print()
-    residuals = _collect_residuals(pkg, pm=pm)
+    # Foreign-architecture packages ("libgl1:i386") keep the same folders.
+    residuals = _collect_residuals(pkg.split(":")[0], pm=pm)
 
     if residuals:
         center_print(f"{YELLOW}  [!] Residual footprint found:{RESET}\n")
@@ -430,7 +405,12 @@ def remove_program_and_residuals() -> None:
     print()
 
     if pm is not None:
-        prompt = f"Remove '{pkg}' via {pm.upper()} now?" if not state.IS_DRY_RUN else f"Simulate removal of '{pkg}'?"
+        if pm == "apt-rc":
+            prompt = f"Purge the config files '{pkg}' left in the system now?"
+        else:
+            prompt = f"Remove '{pkg}' via {_PM_LABELS[pm]} now?"
+        if state.IS_DRY_RUN:
+            prompt = f"Simulate removal of '{pkg}'?"
         if ask_yes_no(f"{YELLOW}  [?] {prompt}{RESET}"):
             print()
             center_print(f"{CYAN}  [*] {'Removing' if not state.IS_DRY_RUN else 'Simulating removal of'} '{pkg}'...{RESET}\n")
@@ -439,6 +419,10 @@ def remove_program_and_residuals() -> None:
                 ok = _run(["apt-get", "purge", "-y", pkg], use_sudo=True)
                 if ok:
                     _run(["apt-get", "autoremove", "-y"], use_sudo=True)
+            elif pm == "apt-rc":
+                # Nothing is installed any more, so nothing can be
+                # autoremoved: only the leftover config files go.
+                ok = _run(["apt-get", "purge", "-y", pkg], use_sudo=True)
             elif pm == "snap":
                 ok = _run(["snap", "remove", "--purge", pkg], use_sudo=True)
             elif pm == "flatpak":

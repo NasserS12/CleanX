@@ -63,6 +63,8 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
   - Done: P0 #3, System Cache Sweeper no longer runs `apt-get autoremove -y`; it only runs `apt-get clean`.
   - Done: P0 #4, `_PKG_ALIASES` no longer lists shared vendor folders (`Google`, `mozilla`, `BraveSoftware`); tests in `tests/test_program_removal_aliases.py` fail if an alias is a shared parent or overlaps another program's alias.
   - Done: P0 #5, User Cache Sweeper no longer wipes `~/.bash_history` or the Trash with the caches; each is a separate prompt that defaults to No.
-  - P0 is complete. Next: P1 #6, let Program Deep Removal select packages in `rc` state and run a residual-only scan by name.
+  - P0 is complete.
+  - Done: P1 #6, Program Deep Removal lists APT packages in `rc` state (purged without autoremove), keeps the package manager of the entry picked, and offers a residual-only scan when no package matches.
+  - Next: P1 #7, real APT names (`google-chrome-stable`) for aliases.
   - Agreed: P1 #7 also fixes the name search matching other channels and forks (`google-chrome` matches `google-chrome-beta`, `code` matches `code - oss`).
 - v2.0.0: P2 new features; update README to match.
