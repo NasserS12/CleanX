@@ -430,7 +430,7 @@ def remove_program_and_residuals() -> None:
             if pm == "apt":
                 ok = _run(["apt-get", "purge", "-y", pkg], use_sudo=True)
                 if ok:
-                    _run(["apt-get", "autoremove", "-y"], use_sudo=True)
+                    _run(["apt-get", "autoremove", "--purge", "-y"], use_sudo=True)
             elif pm == "apt-rc":
                 # Nothing is installed any more, so nothing can be
                 # autoremoved: only the leftover config files go.

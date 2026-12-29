@@ -125,3 +125,11 @@ def test_declining_residual_only_scan_changes_nothing(system, monkeypatch):
     pr.remove_program_and_residuals()
     assert deleted == []
     assert system["run"] == []
+
+
+def test_installed_package_removal_autoremoves_with_purge(system, monkeypatch):
+    type_in(monkeypatch, "vlc")
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert ["apt-get", "autoremove", "--purge", "-y"] in system["run"]
+    assert ["apt-get", "autoremove", "-y"] not in system["run"]
