@@ -65,6 +65,6 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
   - Done: P0 #5, User Cache Sweeper no longer wipes `~/.bash_history` or the Trash with the caches; each is a separate prompt that defaults to No.
   - P0 is complete.
   - Done: P1 #6, Program Deep Removal lists APT packages in `rc` state (purged without autoremove), keeps the package manager of the entry picked, and offers a residual-only scan when no package matches.
-  - Next: P1 #7, real APT names (`google-chrome-stable`) for aliases.
-  - Agreed: P1 #7 also fixes the name search matching other channels and forks (`google-chrome` matches `google-chrome-beta`, `code` matches `code - oss`).
+  - Done: P1 #7, `_PKG_ALIASES` is keyed by real package names, `-stable` maps to the base folder, and the name search no longer matches other channels or forks (`-beta`, ` - OSS`). Brave, Vivaldi, Edge and Opera package names are not in this machine's APT sources [CHECK].
+  - Next: P1 #8, `apt-get autoremove --purge` in `orphaned_packages.py` and `program_removal.py`.
 - v2.0.0: P2 new features; update README to match.

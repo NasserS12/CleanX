@@ -44,26 +44,30 @@ _CRITICAL_PACKAGES: set[str] = {
 # instead, e.g. "mozilla/firefox" (~/.mozilla/firefox, and the XDG
 # location ~/.config/mozilla/firefox).
 _PKG_ALIASES: dict[str, list[str]] = {
-    "brave":            ["BraveSoftware/Brave-Browser", "brave", "brave-browser"],
-    "brave-browser":    ["BraveSoftware/Brave-Browser", "brave", "brave-browser"],
-    "google-chrome":    ["google-chrome"],
-    "chromium":         ["chromium", "chromium-browser"],
-    "chromium-browser": ["chromium", "chromium-browser"],
-    "firefox":          ["firefox", "mozilla/firefox"],
-    "thunderbird":      ["thunderbird", "Thunderbird"],
-    "vlc":              ["vlc"],
-    "gimp":             ["GIMP", "gimp"],
-    "libreoffice":      ["libreoffice", "LibreOffice"],
-    "vscode":           ["Code", "code", "vscode"],
-    "code":             ["Code", "code", "vscode"],
-    "discord":          ["discord", "Discord"],
-    "slack":            ["Slack", "slack"],
-    "spotify":          ["spotify", "Spotify"],
-    "telegram-desktop": ["TelegramDesktop", "telegram-desktop"],
-    "zoom":             ["zoom", "Zoom"],
-    "obs-studio":       ["obs-studio", "obs"],
-    "steam":            ["steam", "Steam"],
-    "skype":            ["skypeforlinux", "Skype"],
+    # Keys are real package names (APT, Snap). The package name itself
+    # and, for "-stable" packages, the name without "-stable"
+    # (google-chrome-stable -> google-chrome) are always searched, so
+    # only folders that differ from those are listed here.
+    "brave":                 ["BraveSoftware/Brave-Browser"],   # snap
+    "brave-browser":         ["BraveSoftware/Brave-Browser"],
+    "brave-browser-beta":    ["BraveSoftware/Brave-Browser-Beta"],
+    "brave-browser-nightly": ["BraveSoftware/Brave-Browser-Nightly"],
+    "chromium-browser":      ["chromium"],                      # Ubuntu
+    "firefox":               ["mozilla/firefox"],
+    "thunderbird":           ["Thunderbird"],
+    "gimp":                  ["GIMP"],
+    "libreoffice":           ["LibreOffice"],
+    "code":                  ["Code", "vscode"],
+    "vscode":                ["Code", "vscode"],
+    "code-insiders":         ["Code - Insiders", "vscode-insiders"],
+    "discord":               ["Discord"],
+    "zoom":                  ["Zoom"],
+    "obs-studio":            ["obs"],
+    "steam":                 ["steam", "Steam"],
+    "steam-launcher":        ["steam", "Steam"],                # Valve's deb
+    "steam-installer":       ["steam", "Steam"],                # Ubuntu
+    "skype":                 ["skypeforlinux", "Skype"],        # snap
+    "skypeforlinux":         ["skypeforlinux", "Skype"],
 }
 
 
@@ -125,8 +129,12 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
             + _PKG_ALIASES.get(pkg, [])
         ))
     else:
-        short_name = pkg
-        search_names = list(dict.fromkeys([pkg] + _PKG_ALIASES.get(pkg, [])))
+        short_name = pkg.removesuffix("-stable")
+        search_names = list(dict.fromkeys(
+            [pkg, short_name]
+            + _PKG_ALIASES.get(pkg, [])
+            + _PKG_ALIASES.get(short_name, [])
+        ))
 
     raw_candidates: list[tuple[Path, str]] = []
 
@@ -146,6 +154,10 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
     raw_candidates.append((home / "snap" / pkg, f"Snap user data (~/snap/{pkg})"))
 
     glob_term = short_name.lower()
+    # Whole name only: "micro" must not match "microsoft", and a
+    # channel or fork must not match its sibling ("google-chrome" vs
+    # "google-chrome-beta", "code" vs "code - oss").
+    glob_re = re.compile(r'\b' + re.escape(glob_term) + r'(?!\w|\s*-)')
     for search_base, label_prefix, short_base in [
         (home / ".config",      "User config (glob)", "~/.config"),
         (home / ".local/share", "User data (glob)",   "~/.local/share"),
@@ -154,7 +166,7 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
         try:
             if search_base.is_dir():
                 for child in search_base.iterdir():
-                    if re.search(r'\b' + re.escape(glob_term) + r'\b', child.name.lower()):
+                    if glob_re.search(child.name.lower()):
                         already = any(p == child for p, _ in raw_candidates)
                         if not already:
                             raw_candidates.append((child, f"{label_prefix} ({short_base}/{child.name})"))
