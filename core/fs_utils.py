@@ -163,14 +163,32 @@ def print_described_table(targets: list[dict], title: str = "") -> int:
     return total
 
 
-def _run(cmd: list[str], use_sudo: bool = False) -> bool:
+_RUN_TIMEOUT = 60
+
+# Killing one of these halfway can leave packages unpacked but not
+# configured, and a large purge or snap refresh can take minutes, so
+# they get no time limit unless the caller passes one.
+_PACKAGE_MANAGERS = frozenset({"apt-get", "apt", "dpkg", "snap", "flatpak"})
+
+_DEFAULT = object()
+
+
+def _run(cmd: list[str], use_sudo: bool = False, timeout: float | None | object = _DEFAULT) -> bool:
+    """Run a mutating command (or only print it in Dry Run); True on
+    exit status 0. `timeout` is in seconds, None for no limit; by
+    default package managers have no limit and everything else gets
+    _RUN_TIMEOUT. A command that times out is killed and counts as
+    failed."""
     if use_sudo and cmd[0] != 'sudo':
         cmd = ['sudo'] + cmd
+    if timeout is _DEFAULT:
+        program = cmd[1] if cmd[0] == 'sudo' and len(cmd) > 1 else cmd[0]
+        timeout = None if program in _PACKAGE_MANAGERS else _RUN_TIMEOUT
     if state.IS_DRY_RUN:
         center_print(f"    {DIM}[DRY RUN] Would execute: {' '.join(cmd)}{RESET}")
         return True
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=60)
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
         return r.returncode == 0
     except Exception:
         return False

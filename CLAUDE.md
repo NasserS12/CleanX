@@ -32,7 +32,7 @@ To add a feature, create the module, then update `main.py` in three places: the 
   - The protection check runs before the Dry Run check, so Dry Run reports `[BLOCKED]` accurately. Keep that order.
   - Symlinks skip the protection check because only the link is removed. Broken symlinks need `is_symlink()`, since `exists()` is False for them.
   - The home directory is protected by exact match only. Don't add `/root` or the home directory to `_PROTECTED_PREFIXES`; that would block cleaning `~/.cache`.
-- **Mutating commands go through `_run(cmd, use_sudo)`**, which handles Dry Run and returns a bool. It has a 60-second timeout and discards output. Read-only queries call `subprocess` directly, and so still run in Dry Run.
+- **Mutating commands go through `_run(cmd, use_sudo)`**, which handles Dry Run and returns a bool. It discards output. Package managers (`apt-get`, `apt`, `dpkg`, `snap`, `flatpak`) run without a time limit; everything else gets 60 seconds unless the caller passes `timeout=` (seconds, or `None` for no limit). Read-only queries call `subprocess` directly, and so still run in Dry Run.
 - **Parsing apt/dpkg output:** pass `env=_apt_env()` to force the C locale; otherwise matching English text silently fails on localized systems.
 - **Home directory:** use `get_user_home()`, not `Path.home()`, so `sudo python3 main.py` targets the invoking user (`SUDO_USER`).
 - **Circular import:** `core/sudo.py` imports `app_logo` from `main` inside `attempt_elevation()`. Keep it local.
@@ -53,7 +53,7 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
 
 ### Open issues
 
-- `_run()` in `core/fs_utils.py` has a 60-second timeout that also applies to `apt-get purge`/`autoremove`. Long operations may be interrupted partway and reported as failed [CHECK].
+- `swapoff` in RAM & Swap Reset still has the 60-second limit; a large swap may need longer. If it times out, the device is reported as not turned off and is left on [CHECK].
 
 ### Next steps
 
@@ -74,5 +74,6 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
   - Done: P1 #13, Large File Finder (`_scan_large_files()`) skips nothing by default (Downloads and hidden folders included); a new prompt takes folder names to skip, or `hidden`. It uses `lstat`, lists regular files only, and does not enter folders whose `st_dev` differs from the scan root.
   - Done: P1 #14, Journal Log Vacuum validates input before calling journalctl and asks again if it is invalid. Time needs a unit and a value above zero (journalctl reads `2` as 2 seconds and `0` as no limit; `m`/`M` and seconds are refused). Size needs K/M/G/T (a bare number is bytes; `500MB` and lowercase are normalized). The time default is `2weeks`, and the screen says why.
   - Done: P1 #15, Snap Version Scrubber (`_parse_disabled_revisions()`) takes the revision from the 3rd whitespace column of `snap list --all` (a number or `x<n>`) and treats a revision as disabled only if `disabled` is one of the comma-separated Notes. The old parser would have removed active revisions of snaps whose name or version contained "disabled".
-  - Next: P1 #16, `_run()` gets a per-call timeout (long or none for apt/snap), keeping 60 s as the default.
+  - Done: P1 #16, `_run()` takes `timeout=`; package managers default to no limit, everything else to 60 s.
+  - P1 is complete. Next: the user tests `release/v1.2.0` on virtual machines; then CHANGELOG, version bump and release date, after their OK.
 - v2.0.0: P2 new features; update README to match.
