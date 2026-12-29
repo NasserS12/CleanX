@@ -73,6 +73,20 @@ def _apt_env() -> dict:
     env["LANG"] = "C"
     return env
 
+def _parse_simulated_removals(out: str) -> list[str]:
+    """Package names from the "Remv <pkg>" / "Purg <pkg>" lines of an
+    `apt-get -s` run in the C locale. Unlike the "will be REMOVED"
+    list, these lines are one package each and carry no "*" marker."""
+    return [line.split()[1] for line in out.splitlines()
+            if line.startswith(("Remv ", "Purg ")) and len(line.split()) > 1]
+
+
+def _parse_simulated_installs(out: str) -> list[str]:
+    """Package names from the "Inst <pkg>" lines of an `apt-get -s` run."""
+    return [line.split()[1] for line in out.splitlines()
+            if line.startswith("Inst ") and len(line.split()) > 1]
+
+
 def format_size(b: int) -> str:
     if b <= 0:
         return "0 B"

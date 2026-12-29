@@ -21,11 +21,19 @@ DPKG_STATUS = (
 
 @pytest.fixture
 def system(monkeypatch, tmp_path):
-    """Fake package managers and home folder. Records every command."""
-    calls, run_cmds = [], []
+    """Fake package managers and home folder. Records every command.
+    `sim` maps a package to the output of `apt-get -s purge`; by
+    default the simulation removes only that package."""
+    calls, run_cmds, envs = [], [], []
+    sim: dict[str, tuple[int, str]] = {}
 
     def fake_run(cmd, *args, **kwargs):
         calls.append(list(cmd))
+        envs.append(kwargs.get("env"))
+        if cmd[:3] == ["apt-get", "-s", "purge"]:
+            pkg = cmd[-1]
+            code, out = sim.get(pkg, (0, f"Purg {pkg} [1.0-1]\n"))
+            return subprocess.CompletedProcess(cmd, code, out, "")
         if cmd[:2] == ["dpkg-query", "-W"] and "db:Status-Abbrev" in cmd[2]:
             return subprocess.CompletedProcess(cmd, 0, DPKG_STATUS, "")
         if cmd[:2] == ["snap", "list"]:
@@ -39,7 +47,7 @@ def system(monkeypatch, tmp_path):
     monkeypatch.setattr(pr.time, "sleep", lambda s: None)
     monkeypatch.setattr(state, "HAS_SUDO_PERM", True)
     monkeypatch.setattr(state, "IS_DRY_RUN", False)
-    return {"calls": calls, "run": run_cmds, "home": tmp_path}
+    return {"calls": calls, "run": run_cmds, "home": tmp_path, "sim": sim, "envs": envs}
 
 
 def type_in(monkeypatch, *lines):
@@ -131,5 +139,90 @@ def test_installed_package_removal_autoremoves_with_purge(system, monkeypatch):
     type_in(monkeypatch, "vlc")
     answer_yes(monkeypatch)
     pr.remove_program_and_residuals()
-    assert ["apt-get", "autoremove", "--purge", "-y"] in system["run"]
-    assert ["apt-get", "autoremove", "-y"] not in system["run"]
+    # One command: exactly what was simulated and shown. "purge"
+    # also purges the packages that --autoremove takes with it.
+    assert system["run"] == [["apt-get", "purge", "--autoremove", "-y", "vlc"]]
+
+
+# Real `apt-get -s purge --autoremove alsa-base` from the user's machine.
+SIM_ALSA = """\
+The following packages will be REMOVED:
+  alsa-base* linux-sound-base* ubuntu-desktop-minimal*
+0 upgraded, 0 newly installed, 3 to remove and 1 not upgraded.
+Purg ubuntu-desktop-minimal [1.570.4]
+Purg alsa-base [1.0.25+dfsg-0ubuntu9]
+Purg linux-sound-base [1.0.25+dfsg-0ubuntu9]
+"""
+
+SIM_VLC = """\
+Purg vlc [3.0.21-1]
+Purg vlc-plugin-base [3.0.21-1]
+Purg vlc-plugin-qt [3.0.21-1]
+Inst libvlc-bin (3.0.21-1 Ubuntu:26.04/resolute [amd64])
+"""
+
+
+def test_simulation_shows_every_package_apt_would_remove(system, monkeypatch, capsys):
+    system["sim"]["vlc"] = (0, SIM_VLC)
+    type_in(monkeypatch, "vlc")
+    asked = answer_yes(monkeypatch, answer=False)
+    pr.remove_program_and_residuals()
+    out = capsys.readouterr().out
+    for name in ("vlc-plugin-base", "vlc-plugin-qt"):
+        assert name in out
+    assert "libvlc-bin" in out  # APT would also install this
+    assert any("2 other" in p for p in asked)
+    assert system["run"] == []
+
+
+def test_simulation_uses_c_locale_without_sudo(system, monkeypatch):
+    type_in(monkeypatch, "vlc")
+    answer_yes(monkeypatch, answer=False)
+    pr.remove_program_and_residuals()
+    i = next(i for i, c in enumerate(system["calls"]) if c[:3] == ["apt-get", "-s", "purge"])
+    assert system["calls"][i] == ["apt-get", "-s", "purge", "--autoremove", "vlc"]
+    assert system["envs"][i]["LC_ALL"] == "C"
+
+
+def test_simulation_still_runs_in_dry_run(system, monkeypatch, capsys):
+    monkeypatch.setattr(state, "IS_DRY_RUN", True)
+    system["sim"]["vlc"] = (0, SIM_VLC)
+    type_in(monkeypatch, "vlc")
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert "vlc-plugin-qt" in capsys.readouterr().out
+
+
+def test_blocks_when_simulation_would_remove_a_critical_package(system, monkeypatch, capsys):
+    system["sim"]["vlc"] = (0, SIM_ALSA)
+    type_in(monkeypatch, "vlc")
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == []
+    assert "ubuntu-desktop-minimal" in capsys.readouterr().out
+
+
+def test_nothing_runs_when_simulation_fails(system, monkeypatch, capsys):
+    system["sim"]["vlc"] = (100, "")
+    type_in(monkeypatch, "vlc")
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == []
+    assert "simulate" in capsys.readouterr().out.lower()
+
+
+def test_removed_package_simulation_has_no_autoremove(system, monkeypatch):
+    type_in(monkeypatch, "bogofilter")
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert ["apt-get", "-s", "purge", "bogofilter"] in system["calls"]
+    assert system["run"] == [["apt-get", "purge", "-y", "bogofilter"]]
+
+
+def test_snap_removal_is_not_simulated_with_apt(system, monkeypatch):
+    type_in(monkeypatch, "firefox")
+    found = pr._search_packages("firefox")
+    monkeypatch.setattr(pr, "ask_choice", lambda options: str(found.index(("snap", "firefox")) + 1))
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert not any(c[:2] == ["apt-get", "-s"] for c in system["calls"])

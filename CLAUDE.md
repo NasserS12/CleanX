@@ -67,5 +67,6 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
   - Done: P1 #6, Program Deep Removal lists APT packages in `rc` state (purged without autoremove), keeps the package manager of the entry picked, and offers a residual-only scan when no package matches.
   - Done: P1 #7, `_PKG_ALIASES` is keyed by real package names, `-stable` maps to the base folder, and the name search no longer matches other channels or forks (`-beta`, ` - OSS`). Brave, Vivaldi, Edge and Opera package names are not in this machine's APT sources [CHECK].
   - Done: P1 #8, every `apt-get autoremove` uses `--purge`; Orphaned Package Discovery lists packages from the `Remv`/`Purg` lines of `apt-get -s` instead of the `*`-marked header list.
-  - Next: P1 #9, simulate `apt-get -s purge` in Program Deep Removal and show every package APT would remove before asking.
+  - Done: P1 #9, Program Deep Removal simulates `apt-get -s purge [--autoremove] <pkg>` (C locale), shows every package removed or installed, hard-blocks if any is critical, then runs that same single command.
+  - Next: P1 #10, `_CRITICAL_PACKAGES` as exact names plus a small prefix list. Keep `ubuntu-desktop-minimal` blocked: today it is only blocked through the `ubuntu-desktop` prefix, and purging `alsa-base` on this machine would remove it.
 - v2.0.0: P2 new features; update README to match.

@@ -10,7 +10,15 @@ import time
 from pathlib import Path
 
 from core import state
-from core.fs_utils import _apt_env, _run, _walk_size, delete_path_content, format_size
+from core.fs_utils import (
+    _apt_env,
+    _parse_simulated_installs,
+    _parse_simulated_removals,
+    _run,
+    _walk_size,
+    delete_path_content,
+    format_size,
+)
 from core.sudo import get_user_home
 from ui.colors import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW
 from ui.terminal import (
@@ -80,6 +88,25 @@ _PM_LABELS: dict[str, str] = {
     "snap":    "SNAP",
     "flatpak": "FLATPAK",
 }
+
+
+def _is_critical_package(name: str) -> bool:
+    name = name.split(":")[0]  # libc6:i386 is as critical as libc6
+    return name in _CRITICAL_PACKAGES or any(name.startswith(cp) for cp in _CRITICAL_PACKAGES)
+
+
+def _simulate_apt_purge(pkg: str, autoremove: bool) -> tuple[list[str], list[str]] | None:
+    """Ask APT, without changing anything, what purging `pkg` would do.
+    Returns (packages removed, packages installed), or None if the
+    simulation failed. Read-only, so it also runs in Dry Run."""
+    cmd = ["apt-get", "-s", "purge", *(["--autoremove"] if autoremove else []), pkg]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=_apt_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    return _parse_simulated_removals(r.stdout), _parse_simulated_installs(r.stdout)
 
 
 def _get_apt_reverse_deps(pkg: str) -> list[str]:
@@ -328,7 +355,7 @@ def remove_program_and_residuals() -> None:
         center_print(f"  {GREEN}[✓]{RESET}  Selected: {BOLD}{pkg}{RESET}")
         print()
 
-    if pkg in _CRITICAL_PACKAGES or any(pkg.startswith(cp) for cp in _CRITICAL_PACKAGES):
+    if _is_critical_package(pkg):
         center_print(f"{RED}  [✗] BLOCKED: '{pkg}' is a critical system package.{RESET}")
         center_print(f"{RED}       Removing it could render your system unbootable.{RESET}")
         wait_for_enter()
@@ -353,7 +380,7 @@ def remove_program_and_residuals() -> None:
         rdeps = _get_apt_reverse_deps(pkg)
         if rdeps:
             for dep in rdeps:
-                if dep in _CRITICAL_PACKAGES or any(dep.startswith(cp) for cp in _CRITICAL_PACKAGES):
+                if _is_critical_package(dep):
                     critical_rdeps.append(dep)
                 else:
                     normal_rdeps.append(dep)
@@ -416,21 +443,52 @@ def remove_program_and_residuals() -> None:
         center_print(f"{RED}  [!] WARNING: PURGE IS PERMANENT.{RESET}")
     print()
 
+    extra = 0
+    if pm in ("apt", "apt-rc"):
+        # Simulate exactly the command that will run, so every package
+        # APT would take with it is shown before asking.
+        center_print(f"{CYAN}  [*] Asking APT what purging '{pkg}' would change...{RESET}")
+        sim = _simulate_apt_purge(pkg, autoremove=(pm == "apt"))
+        if sim is None:
+            center_print(f"{RED}  [✗] Could not simulate the removal with APT. Nothing was removed.{RESET}")
+            wait_for_enter()
+            return
+        removed, installed = sim
+        critical = [p for p in removed if _is_critical_package(p)]
+        if critical:
+            center_print(f"{RED}{BOLD}  [✗] HARD BLOCK: APT would also remove CRITICAL system packages:{RESET}")
+            for p in critical:
+                center_print(f"      {RED}→  {p}{RESET}")
+            center_print(f"{RED}       Operation aborted to protect system integrity.{RESET}")
+            wait_for_enter()
+            return
+        extra = len([p for p in removed if p.split(":")[0] != pkg.split(":")[0]])
+        print()
+        center_print(f"{YELLOW}  [!] APT would purge {len(removed)} package(s), config files included:{RESET}")
+        for p in removed:
+            tag = "" if p.split(":")[0] == pkg.split(":")[0] else f"  {YELLOW}(also removed){RESET}"
+            center_print(f"      {DIM}→{RESET}  {p}{tag}")
+        if installed:
+            center_print(f"{YELLOW}  [!] APT would also install:{RESET}")
+            for p in installed:
+                center_print(f"      {DIM}+{RESET}  {p}")
+        print()
+
     if pm is not None:
+        others = f" and the {extra} other package(s) listed above" if extra else ""
         if pm == "apt-rc":
             prompt = f"Purge the config files '{pkg}' left in the system now?"
         else:
-            prompt = f"Remove '{pkg}' via {_PM_LABELS[pm]} now?"
+            prompt = f"Remove '{pkg}'{others} via {_PM_LABELS[pm]} now?"
         if state.IS_DRY_RUN:
-            prompt = f"Simulate removal of '{pkg}'?"
+            prompt = f"Simulate removal of '{pkg}'{others}?"
         if ask_yes_no(f"{YELLOW}  [?] {prompt}{RESET}"):
             print()
             center_print(f"{CYAN}  [*] {'Removing' if not state.IS_DRY_RUN else 'Simulating removal of'} '{pkg}'...{RESET}\n")
             ok = False
             if pm == "apt":
-                ok = _run(["apt-get", "purge", "-y", pkg], use_sudo=True)
-                if ok:
-                    _run(["apt-get", "autoremove", "--purge", "-y"], use_sudo=True)
+                # Same command as the simulation shown above.
+                ok = _run(["apt-get", "purge", "--autoremove", "-y", pkg], use_sudo=True)
             elif pm == "apt-rc":
                 # Nothing is installed any more, so nothing can be
                 # autoremoved: only the leftover config files go.
