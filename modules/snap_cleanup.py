@@ -7,6 +7,27 @@ from core.fs_utils import _run
 from ui.colors import CYAN, DIM, GREEN, RED, RESET, YELLOW
 from ui.terminal import ask_yes_no, center_print, clear_screen, header, wait_for_enter
 
+# A revision is a number, or x<number> for a snap installed from a
+# local file.
+_REV_RE = re.compile(r"x?\d+")
+
+
+def _parse_disabled_revisions(out: str) -> list[tuple[str, str]]:
+    """(name, revision) for each disabled revision in `snap list --all`.
+    Columns are Name, Version, Rev, Tracking, Publisher, Notes; no cell
+    holds spaces (empty ones print "-"), so the revision is the 3rd
+    field and Notes the last. Only Notes decides: a snap called
+    "disabled-dock" or a version "2.0-disabled" is not disabled."""
+    found = []
+    for line in out.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) < 6:
+            continue
+        name, rev, notes = parts[0], parts[2], parts[-1]
+        if _REV_RE.fullmatch(rev) and "disabled" in notes.split(","):
+            found.append((name, rev))
+    return found
+
 
 def clean_snap_old_versions() -> None:
     clear_screen(); header("Snap Version Scrubber")
@@ -15,15 +36,7 @@ def clean_snap_old_versions() -> None:
     center_print(f"{CYAN}  [*] Searching for disabled Snap revisions...{RESET}\n")
     try: out = subprocess.check_output(["snap", "list", "--all"], text=True)
     except Exception: out = ""
-    disabled = []
-    for line in out.splitlines()[1:]:
-        if re.search(r'\bdisabled\b', line, re.IGNORECASE):
-            parts = re.split(r'\s{2,}', line.strip())
-            if not parts: parts = line.split()
-            if len(parts) >= 3:
-                name = parts[0]; rev = parts[2]
-                if not rev.isdigit() and len(parts) > 3: rev = parts[3]
-                disabled.append((name, rev))
+    disabled = _parse_disabled_revisions(out)
     if not disabled:
         center_print(f"{GREEN}  [✓] No old Snap revisions found.{RESET}"); wait_for_enter(); return
     for name, rev in disabled: center_print(f"  {DIM}→{RESET}  {name:<28}  {DIM}[rev: {rev}]{RESET}")
