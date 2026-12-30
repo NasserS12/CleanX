@@ -189,9 +189,9 @@ def manage_system_cache() -> None:
     else:
         center_print(f"{RED}  [!] WARNING: PURGE IS PERMANENT. System files will be lost.{RESET}")
 
-    prompt = "Purge all listed systemic core engines and cache layouts?" if not state.IS_DRY_RUN else "Simulate systemic purge?"
+    prompt = "Delete all the cache files listed above?" if not state.IS_DRY_RUN else "Simulate deleting all the cache files listed above?"
     if not ask_yes_no(f"{YELLOW}  [?] {prompt}{RESET}"):
-        print(); center_print(f"{YELLOW}  [-] Aborted: Core systemic architecture preserved safely.{RESET}"); wait_for_enter(); return
+        print(); center_print(f"{YELLOW}  [-] Aborted: Nothing was deleted.{RESET}"); wait_for_enter(); return
     print(); center_print(f"{CYAN}  [1/2] Cleaning APT package archives...{RESET}")
     # Only the downloaded .deb cache. Removing packages belongs to
     # Orphaned Package Discovery [4], which shows the list first.
