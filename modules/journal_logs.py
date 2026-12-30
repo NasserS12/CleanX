@@ -50,7 +50,17 @@ def _parse_size_limit(raw: str) -> str | None:
     return f"{m.group(1)}{m.group(2).upper()}"
 
 
-def _ask_limit(question: str, default: str, parse, error: str) -> str | None:
+def _time_error(raw: str) -> str:
+    """Why a time limit was refused. "m" alone gets its own reason:
+    journalctl reads 1m as 1 minute and 1M as 1 month."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*m", raw.strip(), re.IGNORECASE)
+    if m:
+        n = m.group(1)
+        return f'"m" is unclear: type {n}min or {n}month.'
+    return "Use a number and a unit: min, h, days, weeks, months, years (e.g., 10days)."
+
+
+def _ask_limit(question: str, default: str, parse, error) -> str | None:
     """Ask until the answer parses; Enter gives `default`. Returns None
     on Ctrl+C or end of input."""
     while True:
@@ -65,7 +75,7 @@ def _ask_limit(question: str, default: str, parse, error: str) -> str | None:
         value = parse(raw)
         if value is not None:
             return value
-        center_print(f"{RED}  [!] {error}{RESET}")
+        center_print(f"{RED}  [!] {error(raw) if callable(error) else error}{RESET}")
         time.sleep(1.2)
 
 
@@ -99,7 +109,7 @@ def manage_journal_logs() -> None:
     if choice == "1":
         center_print(f"{DIM}  Default {_DEFAULT_TIME}: logs are evidence when troubleshooting or investigating a break-in.{RESET}")
         limit = _ask_limit("Keep how much history? (e.g., 2weeks, 10days, 1month)", _DEFAULT_TIME, _parse_time_limit,
-                           "Use a number and a unit: min, h, days, weeks, months, years (e.g., 10days).")
+                           _time_error)
         if limit is None: return
         cmd = ["journalctl", f"--vacuum-time={limit}"]
     else:

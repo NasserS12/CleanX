@@ -106,3 +106,18 @@ def test_ctrl_c_at_the_limit_prompt_runs_nothing(screen, monkeypatch):
     monkeypatch.setattr("builtins.input", interrupt)
     jl.manage_journal_logs()
     assert screen == []
+
+
+@pytest.mark.parametrize("raw, number", [("1m", "1"), ("3M", "3"), ("2 m", "2")])
+def test_m_alone_gets_its_own_explanation(screen, monkeypatch, capsys, raw, number):
+    answers(monkeypatch, "1", raw, "")
+    jl.manage_journal_logs()
+    assert f'"m" is unclear: type {number}min or {number}month.' in capsys.readouterr().out
+
+
+def test_other_bad_time_keeps_the_general_hint(screen, monkeypatch, capsys):
+    answers(monkeypatch, "1", "2", "")
+    jl.manage_journal_logs()
+    out = capsys.readouterr().out
+    assert "Use a number and a unit" in out
+    assert "unclear" not in out
