@@ -14,7 +14,7 @@ python3 -m pytest tests/test_fs_utils_delete_path_content.py::test_delete_symlin
 ruff check .                          # lint
 ```
 
-CI (`.github/workflows/tests.yml`) runs pytest and then `ruff check .` on pushes and PRs to `main`. Ruff is unpinned (`>=0.6`) and `ruff.toml` only sets `ignore`, so the active rules depend on the installed version's defaults.
+CI (`.github/workflows/tests.yml`) runs pytest and then `ruff check .` on pushes and PRs to `main` and `dev`. Ruff is unpinned (`>=0.6`) and `ruff.toml` only sets `ignore`, so the active rules depend on the installed version's defaults.
 
 The app really deletes files and runs `apt-get`/`snap`/`swapoff`. Dry Run is off at startup and can only be enabled from the menu (`9`); there is no CLI flag.
 
@@ -58,7 +58,9 @@ v1.2.0 is released (2026-12-30, annotated tag on `main` @ 7033b3f, the merge of 
 
 ### Next steps
 
-- v2.0.0: new features (P2). Menu numbers and default behavior may change. Work on a branch from up-to-date `main` (for example `release/v2.0.0`); update the README (menu list, safety section, Dry Run notes) to match. Same workflow as v1.2.0: one item at a time, failing test first, one commit each; the user pushes, merges, tags and releases.
+- v2.0.0: new features (P2). Menu numbers and default behavior may change; update the README (menu list, safety section, Dry Run notes) to match.
+  - Workflow: one branch per feature, made from up-to-date `dev` (for example `feature/residual-config-purge`). Each feature is merged into `dev` with its own PR, after CI passes. `dev` is merged into `main` only when v2.0.0 is complete; then CHANGELOG, version bump, tag and GitHub Release, as for v1.2.0.
+  - Within a feature: one item at a time, failing test first, small commits, pytest and Ruff before every commit. The user pushes, opens and merges PRs, tags and releases; ask before any of those.
   - A. Residual Config Purge: list `rc` packages (`dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n'`), always exclude and show as protected `grub*` and `shim*`, purge all or a selection. The user's 38 `rc` packages are test data: use them as mocked fixtures, never purge them. Old kernels in `rc` state are blocked today by the `linux-image-`/`linux-modules-` prefixes; ask the user before allowing them here [CHECK]. Also list each package's config files (usability note 11).
   - B. Orphaned user-folder finder: compare `~/.config`, `~/.local/share` and `~/.cache` with installed APT/Snap/Flatpak packages and binaries on PATH, with an allowlist of desktop/system entries (dconf, gtk-*, gnome-*, autostart, systemd, pulse, ibus, menus, user-dirs.*, mimeapps.list, monitors.xml, ...). Only suggest ("likely orphaned" / "unknown") with sizes; never auto-delete.
   - C. Deleted-but-open files: list them (`lsof +L1` or `/proc/*/fd`) with process name, PID and size; suggest restarting the process, never kill anything.
