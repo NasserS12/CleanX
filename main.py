@@ -23,7 +23,7 @@ from modules.user_cache import manage_user_cache
 from ui.colors import BOLD, CYAN, DIM, GREEN, RED, RESET, WHITE, YELLOW
 from ui.terminal import _divider, ask_choice, center_print, clear_screen, cols
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"
 
 
 def app_logo() -> None:
