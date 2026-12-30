@@ -154,7 +154,74 @@ def _get_apt_reverse_deps(pkg: str) -> list[str]:
         return []
 
 
-def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
+def _program_key(name: str, pm: str | None) -> str:
+    """Name used to tell that two packages are copies of one program:
+    the last part of a Flatpak ID (org.mozilla.firefox -> firefox), else
+    the package name without "-stable" and ":arch"."""
+    if pm == "flatpak" and "." in name:
+        return name.split(".")[-1].lower()
+    return name.split(":")[0].removesuffix("-stable").lower()
+
+
+def _installed_copies() -> dict[str, set[str]]:
+    """Installed APT packages, snaps and Flatpak apps. Read-only."""
+    copies: dict[str, set[str]] = {"apt": set(), "snap": set(), "flatpak": set()}
+    queries = [
+        ("apt", ["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${binary:Package}\n"]),
+        ("snap", ["snap", "list"]),
+        ("flatpak", ["flatpak", "list", "--app", "--columns=application"]),
+    ]
+    for pm, cmd in queries:
+        try:
+            lines = subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout.splitlines()
+        except Exception:
+            lines = []  # that package manager is missing: nothing installed with it
+        if pm == "snap":
+            # "Name Version Rev ..." header; no header means no snaps.
+            lines = lines[1:] if lines and lines[0].startswith("Name") else []
+        for line in lines:
+            parts = line.split()
+            if pm == "apt":
+                if len(parts) == 2 and parts[0][1:2] == "i":
+                    copies["apt"].add(parts[1].split(":")[0])
+            elif parts:
+                copies[pm].add(parts[0])
+    return copies
+
+
+def _owned_by_other_copy(path: Path, pkg: str, pm: str | None,
+                         installed: dict[str, set[str]] | None, home: Path) -> str | None:
+    """Why `path` must be kept because another installed copy still uses
+    it ("snap firefox is still installed"), or None."""
+    if not installed:
+        return None
+    try:
+        rel = path.relative_to(home).parts
+    except ValueError:
+        rel = ()
+    if len(rel) >= 2 and rel[0] == "snap":
+        name = rel[1]
+        if name in installed.get("snap", set()) and not (pm == "snap" and name == pkg):
+            return f"snap {name} is still installed"
+        return None
+    if len(rel) >= 3 and rel[:2] == (".var", "app"):
+        app = rel[2]
+        if app in installed.get("flatpak", set()) and not (pm == "flatpak" and app == pkg):
+            return f"Flatpak {app} is still installed"
+        return None
+    key = _program_key(pkg, pm)
+    for other_pm, label in (("apt", "APT"), ("snap", "snap"), ("flatpak", "Flatpak")):
+        for name in sorted(installed.get(other_pm, set())):
+            if name == pkg and other_pm == {"apt-rc": "apt"}.get(pm, pm):
+                continue
+            if _program_key(name, other_pm) == key:
+                return f"{label} {name} is still installed and may use it"
+    return None
+
+
+def _collect_residuals(pkg: str, pm: str | None = None,
+                       installed: dict[str, set[str]] | None = None,
+                       kept: list[tuple[Path, str]] | None = None) -> list[dict]:
     """
     Builds a list of residual paths associated with `pkg`.
     Checks standard XDG dirs, Snap user data, known aliases, and
@@ -164,6 +231,15 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
     The primary sandbox data lives at ~/.var/app/<AppID>/ and contains
     all user config/cache/data. We also derive the short name from the
     last dotted segment to search common XDG dirs.
+
+    `installed` ({"apt": names, "snap": names, "flatpak": app IDs}, from
+    _installed_copies()) is what is still installed. A folder that
+    belongs to another installed copy is never offered: ~/snap/<name>
+    while that snap is installed, ~/.var/app/<id> while that Flatpak is
+    installed, and the shared folders (~/.config, ~/.<name>, ...) while
+    any other copy of the same program is installed, since classic
+    snaps use them like the deb does. Each folder left out is added to
+    `kept` with the reason. None means nothing else is installed.
     """
     home = get_user_home()
 
@@ -230,6 +306,11 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
             continue
         seen.add(resolved)
         if not path.exists():
+            continue
+        reason = _owned_by_other_copy(path, pkg, pm, installed, home)
+        if reason:
+            if kept is not None:
+                kept.append((path, reason))
             continue
         size = _walk_size(path)
         residuals.append({
@@ -421,7 +502,15 @@ def remove_program_and_residuals() -> None:
     center_print(f"{CYAN}  [*] Scanning for residual files and directories...{RESET}")
     print()
     # Foreign-architecture packages ("libgl1:i386") keep the same folders.
-    residuals = _collect_residuals(pkg.split(":")[0], pm=pm)
+    kept: list[tuple[Path, str]] = []
+    residuals = _collect_residuals(pkg.split(":")[0], pm=pm, installed=_installed_copies(), kept=kept)
+    if kept:
+        center_print(f"{CYAN}  [i] Kept {len(kept)} folder(s) that another installed copy still uses:{RESET}")
+        home = get_user_home()
+        for path, reason in kept:
+            shown = f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
+            center_print(f"      {DIM}{shown}  ({reason}){RESET}")
+        print()
 
     if residuals:
         center_print(f"{YELLOW}  [!] Residual footprint found:{RESET}\n")

@@ -39,7 +39,7 @@ To add a feature, create the module, then update `main.py` in three places: the 
 
 ### Program removal (`modules/program_removal.py`)
 
-This is the most complex module. It searches APT/Snap/Flatpak, blocks any package that is in `_CRITICAL_PACKAGES` (exact names) or starts with an entry of `_CRITICAL_PREFIXES` (kernels, kernel modules, GRUB, shim), including every package the APT simulation would also remove, then finds leftover files via XDG paths, `_PKG_ALIASES` (for apps whose folder name differs from the package name), and a word-boundary match on folder names.
+This is the most complex module. It searches APT/Snap/Flatpak, blocks any package that is in `_CRITICAL_PACKAGES` (exact names) or starts with an entry of `_CRITICAL_PREFIXES` (kernels, kernel modules, GRUB, shim), including every package the APT simulation would also remove, then finds leftover files via XDG paths, `_PKG_ALIASES` (for apps whose folder name differs from the package name), and a word-boundary match on folder names. A folder that another installed copy of the same program still uses is never offered (`_owned_by_other_copy()`, with `_installed_copies()`): `~/snap/<name>` while that snap is installed, `~/.var/app/<id>` while that Flatpak is installed, and shared folders (`~/.config/...`, `~/.<name>`) while any other copy is installed, since classic snaps use them too.
 
 ## Testing
 
@@ -80,6 +80,7 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
   - Fixed from testing: bug 2, the APT `firefox` was hard-blocked because `apt-cache rdepends` also lists packages that only Recommend it (`ubuntu-desktop-minimal`). `_get_apt_reverse_deps()` now lists only Depends/Pre-Depends, as a warning; the hard block comes only from the APT simulation.
   - Fixed from testing: bug 1 follow-up, the "Archived System Logs" description now names numbered rotations.
   - Fixed from testing: bug 3, `swapoff` in RAM & Swap Reset runs with `timeout=None` (it measured about 22 MB/s on a USB drive, so 1.3 GB of swap already passes 60 s); the screen says it can take several minutes. `swapon` keeps the default.
+  - Fixed from re-testing (131866e): bug 4 (high), removing the APT `firefox` offered `~/snap/firefox`, the profile of the snap Firefox that stays installed (hidden until bug 2 was fixed). Folders of another installed copy are now kept and listed with the reason. Copies are matched by name (Flatpak: last part of the ID), so differently named copies (`google-chrome-stable` vs `com.google.Chrome`) are not recognized [CHECK].
   - Done from testing: usability notes 9, 1, 3, 5, 8, 12, and the text parts of 13, 14 and 7 (one commit each): Dry Run says "would be removed"; `ask_choice()` says what to type (`_choice_hint()`); journal explains "m"; the Dry Run vacuum question shows the limit; plain System Cache Sweeper question; RAM & Swap Reset says when swap is left alone; one-line explanations in Snap Version Scrubber and Orphaned Package Discovery; System Cache Sweeper real mode points to Dry Run.
 - v2.0.0: P2 new features; update README to match.
   - Also: rotated security logs (`auth.log.*`, `btmp.*`, `fail2ban.log.*`, `ufw.log.*`) are evidence in an investigation; make them opt-in in "Archived System Logs", or keep the newest rotation.
