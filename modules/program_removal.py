@@ -163,9 +163,17 @@ def _program_key(name: str, pm: str | None) -> str:
     return name.split(":")[0].removesuffix("-stable").lower()
 
 
+_PM_QUERY_NAMES = {"apt": "dpkg-query", "snap": "snap list", "flatpak": "flatpak list"}
+_PM_PLURALS = {"apt": "APT packages", "snap": "snaps", "flatpak": "Flatpak apps"}
+
+
 def _installed_copies() -> dict[str, set[str]]:
-    """Installed APT packages, snaps and Flatpak apps. Read-only."""
-    copies: dict[str, set[str]] = {"apt": set(), "snap": set(), "flatpak": set()}
+    """Installed APT packages, snaps and Flatpak apps. Read-only.
+    "failed" holds each package manager whose query failed (error
+    status, timeout): what it has installed is unknown, so folders that
+    could belong to it must be kept. A command that is not there at all
+    means nothing is installed with it."""
+    copies: dict[str, set[str]] = {"apt": set(), "snap": set(), "flatpak": set(), "failed": set()}
     queries = [
         ("apt", ["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${binary:Package}\n"]),
         ("snap", ["snap", "list"]),
@@ -173,9 +181,16 @@ def _installed_copies() -> dict[str, set[str]]:
     ]
     for pm, cmd in queries:
         try:
-            lines = subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout.splitlines()
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        except FileNotFoundError:
+            continue  # not installed: nothing installed with it
         except Exception:
-            lines = []  # that package manager is missing: nothing installed with it
+            copies["failed"].add(pm)
+            continue
+        if r.returncode != 0:
+            copies["failed"].add(pm)
+            continue
+        lines = r.stdout.splitlines()
         if pm == "snap":
             # "Name Version Rev ..." header; no header means no snaps.
             lines = lines[1:] if lines and lines[0].startswith("Name") else []
@@ -199,16 +214,36 @@ def _owned_by_other_copy(path: Path, pkg: str, pm: str | None,
         rel = path.relative_to(home).parts
     except ValueError:
         rel = ()
+    failed = installed.get("failed", set())
+
+    def unknown(other_pm: str) -> str:
+        return f"could not check installed {_PM_PLURALS[other_pm]}"
+
     if len(rel) >= 2 and rel[0] == "snap":
         name = rel[1]
-        if name in installed.get("snap", set()) and not (pm == "snap" and name == pkg):
+        if pm == "snap" and name == pkg:
+            return None
+        if "snap" in failed:
+            return unknown("snap")
+        if name in installed.get("snap", set()):
             return f"snap {name} is still installed"
         return None
     if len(rel) >= 3 and rel[:2] == (".var", "app"):
         app = rel[2]
-        if app in installed.get("flatpak", set()) and not (pm == "flatpak" and app == pkg):
+        if pm == "flatpak" and app == pkg:
+            return None
+        if "flatpak" in failed:
+            return unknown("flatpak")
+        if app in installed.get("flatpak", set()):
             return f"Flatpak {app} is still installed"
         return None
+    # Shared folders: an unknown package manager may hold another copy.
+    # The one doing the removal does not count: the copy it holds under
+    # this name is the one being removed.
+    removing = {"apt-rc": "apt"}.get(pm, pm)
+    for other_pm in ("apt", "snap", "flatpak"):
+        if other_pm in failed and other_pm != removing:
+            return unknown(other_pm)
     key = _program_key(pkg, pm)
     for other_pm, label in (("apt", "APT"), ("snap", "snap"), ("flatpak", "Flatpak")):
         for name in sorted(installed.get(other_pm, set())):
@@ -503,7 +538,11 @@ def remove_program_and_residuals() -> None:
     print()
     # Foreign-architecture packages ("libgl1:i386") keep the same folders.
     kept: list[tuple[Path, str]] = []
-    residuals = _collect_residuals(pkg.split(":")[0], pm=pm, installed=_installed_copies(), kept=kept)
+    installed = _installed_copies()
+    for failed_pm in sorted(installed.get("failed", set())):
+        center_print(f"{YELLOW}  [!] Could not check installed {_PM_PLURALS[failed_pm]} ({_PM_QUERY_NAMES[failed_pm]} failed).{RESET}")
+        center_print(f"{YELLOW}      Folders that could belong to them are kept.{RESET}")
+    residuals = _collect_residuals(pkg.split(":")[0], pm=pm, installed=installed, kept=kept)
     if kept:
         center_print(f"{CYAN}  [i] Kept {len(kept)} folder(s) that another installed copy still uses:{RESET}")
         home = get_user_home()

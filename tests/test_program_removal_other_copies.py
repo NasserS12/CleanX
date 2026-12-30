@@ -30,8 +30,8 @@ def home(tmp_path, monkeypatch):
     return tmp_path
 
 
-def copies(apt=(), snap=(), flatpak=()):
-    return {"apt": set(apt), "snap": set(snap), "flatpak": set(flatpak)}
+def copies(apt=(), snap=(), flatpak=(), failed=()):
+    return {"apt": set(apt), "snap": set(snap), "flatpak": set(flatpak), "failed": set(failed)}
 
 
 def test_apt_removal_skips_the_installed_snaps_folder(home):
@@ -123,3 +123,78 @@ def test_no_snaps_message_is_not_a_snap(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", fake)
     assert pr._installed_copies() == copies()
+
+
+# Bug 5: a query that fails must not count as "nothing installed".
+def failing(monkeypatch, broken, error):
+    import subprocess
+
+    ok = {
+        "dpkg-query": "ii  firefox\n",
+        "snap": "Name Version Rev Tracking Publisher Notes\nfirefox 162.0-1 9322 latest/stable mozilla** -\n",
+        "flatpak": "",
+    }
+
+    def fake(cmd, **k):
+        if cmd[0] == broken:
+            if isinstance(error, int):
+                return subprocess.CompletedProcess(cmd, error, "", "error: cannot communicate with server")
+            raise error
+        return subprocess.CompletedProcess(cmd, 0, ok[cmd[0]], "")
+
+    monkeypatch.setattr(subprocess, "run", fake)
+
+
+@pytest.mark.parametrize("broken, pm, error", [
+    ("snap", "snap", 1),
+    ("dpkg-query", "apt", __import__("subprocess").TimeoutExpired("dpkg-query", 15)),
+    ("flatpak", "flatpak", PermissionError("flatpak")),
+])
+def test_failed_query_is_recorded(monkeypatch, broken, pm, error):
+    failing(monkeypatch, broken, error)
+    assert pr._installed_copies()["failed"] == {pm}
+
+
+def test_missing_command_means_nothing_installed(monkeypatch):
+    failing(monkeypatch, "flatpak", FileNotFoundError("flatpak"))
+    got = pr._installed_copies()
+    assert got["failed"] == set()
+    assert got["flatpak"] == set()
+
+
+def test_failed_snap_check_keeps_snap_and_shared_folders(home):
+    installed = copies(apt={"firefox"}, failed={"snap"})
+    kept = []
+    got = {r["path"].relative_to(home).as_posix() for r in pr._collect_residuals("firefox", "apt", installed, kept)}
+    assert "snap/firefox" not in got
+    assert ".mozilla/firefox" not in got
+    assert all("could not check" in why for _, why in kept)
+
+
+def test_failed_flatpak_check_keeps_flatpak_folders(home):
+    installed = copies(snap={"firefox"}, failed={"flatpak"})
+    got = offered(home, "firefox", "snap", installed)
+    assert ".var/app/org.mozilla.firefox" not in got
+    assert "snap/firefox" in got  # the snap being removed: its own folder
+
+
+def test_failed_check_of_the_removing_manager_does_not_hide_own_folder(home):
+    # Removing a Flatpak while `flatpak list` failed: ~/.var/app/<id> is
+    # still that app's own folder.
+    installed = copies(failed={"flatpak"})
+    assert ".var/app/org.mozilla.firefox" in offered(home, "org.mozilla.firefox", "flatpak", installed)
+
+
+def test_screen_says_which_check_failed(system, monkeypatch, capsys):
+    home = system["home"]
+    profile = mkdir(home, "snap/firefox")
+    monkeypatch.setattr(pr, "_installed_copies", lambda: copies(apt={"firefox"}, failed={"snap"}))
+    deleted = []
+    monkeypatch.setattr(pr, "delete_path_content", lambda p, delete_root=False: deleted.append(p) or True)
+    monkeypatch.setattr(pr, "_search_packages", lambda q: [("apt", "firefox")])
+    rc.type_in(monkeypatch, "firefox")
+    rc.answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert profile not in deleted
+    out = capsys.readouterr().out
+    assert "Could not check installed snaps" in out

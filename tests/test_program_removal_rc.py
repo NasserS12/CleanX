@@ -38,6 +38,8 @@ def system(monkeypatch, tmp_path):
             return subprocess.CompletedProcess(cmd, 0, DPKG_STATUS, "")
         if cmd[:2] == ["snap", "list"]:
             return subprocess.CompletedProcess(cmd, 0, "Name Version Rev Tracking Publisher Notes\nfirefox 146.0 7000 latest/stable mozilla** -\n", "")
+        if cmd[0] == "flatpak":
+            raise FileNotFoundError("flatpak")  # not installed, as on a stock Ubuntu
         return subprocess.CompletedProcess(cmd, 1, "", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
