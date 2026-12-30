@@ -267,13 +267,42 @@ def _find_recursive_targets(root: Path, name_pattern: str, skip_folders: set[str
     return found, total_size
 
 
+# Folders under the log root that are never scanned for old logs. The
+# Ubuntu installer writes <name>.log.<PID> files there: the only copy of
+# the install logs, which only look like rotated logs.
+_LOG_SKIP_DIRS = frozenset({"installer"})
+
+
 def _find_dead_logs(root: Path) -> tuple[list[Path], int]:
-    found: list[Path] = []
-    total = 0
+    """Old rotated logs under `root` (names ending in .gz, .<number> or
+    .old). Regular files only. A file that a symlink under `root` points
+    to is still someone's current log and is never listed, whatever its
+    name, and nothing in _LOG_SKIP_DIRS is listed."""
     pattern = re.compile(r'.*\.(gz|\d+|old)$')
+    candidates: list[Path] = []
+    link_targets: set[Path] = set()
     try:
         for f in root.rglob("*"):
+            if f.is_symlink():
+                try:
+                    link_targets.add(f.resolve())
+                except (OSError, RuntimeError):
+                    pass
+                continue
+            rel = f.relative_to(root).parts
+            if rel[0] in _LOG_SKIP_DIRS:
+                continue
             if f.is_file() and pattern.match(f.name):
-                found.append(f); total += f.stat().st_size
+                candidates.append(f)
     except Exception: pass
+    found: list[Path] = []
+    total = 0
+    for f in candidates:
+        try:
+            if f.resolve() in link_targets:
+                continue
+            total += f.stat().st_size
+        except OSError:
+            continue
+        found.append(f)
     return found, total
