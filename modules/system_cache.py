@@ -14,7 +14,7 @@ from core.fs_utils import (
     print_described_table,
     scan_described_paths,
 )
-from ui.colors import CYAN, GREEN, RED, RESET, YELLOW
+from ui.colors import CYAN, DIM, GREEN, RED, RESET, YELLOW
 from ui.terminal import ask_yes_no, center_print, clear_screen, header, wait_for_enter
 
 _TMP_ROOT = Path("/tmp")
@@ -188,6 +188,7 @@ def manage_system_cache() -> None:
         center_print(f"{YELLOW}  [i] DRY RUN ACTIVE. No system files will be deleted — simulation only.{RESET}")
     else:
         center_print(f"{RED}  [!] WARNING: PURGE IS PERMANENT. System files will be lost.{RESET}")
+        center_print(f"{DIM}      Turn on Dry Run [9] to see every file that will be deleted.{RESET}")
 
     prompt = "Delete all the cache files listed above?" if not state.IS_DRY_RUN else "Simulate deleting all the cache files listed above?"
     if not ask_yes_no(f"{YELLOW}  [?] {prompt}{RESET}"):

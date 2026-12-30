@@ -65,3 +65,21 @@ def test_abort_message_uses_plain_words(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Aborted: Nothing was deleted." in out
     assert "systemic" not in out
+
+
+
+HINT = "Turn on Dry Run [9] to see every file that will be deleted."
+
+
+def test_real_mode_points_to_dry_run_before_asking(monkeypatch, capsys):
+    monkeypatch.setattr(state, "IS_DRY_RUN", False)
+    run_sweeper(monkeypatch, answer=False)
+    out = capsys.readouterr().out
+    assert HINT in out
+    assert out.index(HINT) < out.index("Aborted: Nothing was deleted.")
+
+
+def test_dry_run_lists_the_files_so_no_hint(monkeypatch, capsys):
+    monkeypatch.setattr(state, "IS_DRY_RUN", True)
+    run_sweeper(monkeypatch, answer=False)
+    assert HINT not in capsys.readouterr().out
