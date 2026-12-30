@@ -179,7 +179,7 @@ def manage_system_cache() -> None:
     dead_logs, logs_size = _find_dead_logs(Path("/var/log"))
     old_tmp, tmp_size = _find_stale_tmp_files(_TMP_ROOT)
     results.append({"label": "Old Temporary Files (/tmp)", "path": old_tmp, "desc": f"Files in /tmp unused for {_TMP_MIN_AGE_DAYS}+ days. Sockets, session folders and open files are kept.", "is_important": True, "exists": bool(old_tmp), "size_bytes": tmp_size, "size_fmt": format_size(tmp_size), "is_list": True, "recheck": _tmp_file_still_stale})
-    results.append({"label": "Archived System Logs", "path": dead_logs, "desc": "Old versions of system logs (.gz and .old) no longer in use.", "is_important": False, "exists": bool(dead_logs), "size_bytes": logs_size, "size_fmt": format_size(logs_size), "is_list": True})
+    results.append({"label": "Archived System Logs", "path": dead_logs, "desc": "Rotated copies of system logs (.1, .2.gz, .old). The current logs and the installer logs are kept.", "is_important": False, "exists": bool(dead_logs), "size_bytes": logs_size, "size_fmt": format_size(logs_size), "is_list": True})
     total = print_described_table(results)
     if total == 0:
         center_print(f"{GREEN}  [✓] Clean: System engine caches are empty.{RESET}"); wait_for_enter(); return

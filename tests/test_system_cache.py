@@ -32,3 +32,13 @@ def test_does_not_remove_packages(monkeypatch):
 def test_still_cleans_apt_archives(monkeypatch):
     commands = run_sweeper(monkeypatch)
     assert ["apt-get", "clean"] in commands
+
+
+def test_archived_logs_description_names_numbered_files(monkeypatch, capsys):
+    # The finder also lists syslog.1 and dmesg.0; the old text said only
+    # ".gz and .old".
+    run_sweeper(monkeypatch)
+    out = capsys.readouterr().out
+    assert "Archived System Logs" in out
+    assert "(.gz and .old)" not in out
+    assert ".1" in out
