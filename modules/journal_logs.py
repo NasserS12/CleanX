@@ -123,7 +123,7 @@ def manage_journal_logs() -> None:
     else:
         center_print(f"{RED}  [!] WARNING: PURGE IS PERMANENT. Log entries will be lost.{RESET}")
 
-    prompt = f"Execute vacuum with limit '{limit}'?" if not state.IS_DRY_RUN else "Simulate journal vacuum?"
+    prompt = f"{'Execute' if not state.IS_DRY_RUN else 'Simulate'} vacuum with limit '{limit}'?"
     if ask_yes_no(f"{YELLOW}  [?] {prompt}{RESET}"):
         print(); center_print(f"{CYAN}  [*] {'Vacuuming' if not state.IS_DRY_RUN else 'Simulating vacuum of'} journal logs...{RESET}")
         if _run(cmd, True):

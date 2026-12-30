@@ -121,3 +121,12 @@ def test_other_bad_time_keeps_the_general_hint(screen, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Use a number and a unit" in out
     assert "unclear" not in out
+
+
+def test_dry_run_question_shows_the_limit(screen, monkeypatch):
+    asked = []
+    monkeypatch.setattr(state, "IS_DRY_RUN", True)
+    monkeypatch.setattr(jl, "ask_yes_no", lambda p, default_no=True: asked.append(p) or False)
+    answers(monkeypatch, "1", "")
+    jl.manage_journal_logs()
+    assert any("Simulate vacuum with limit '2weeks'?" in p for p in asked)
