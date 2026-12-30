@@ -504,7 +504,12 @@ def remove_program_and_residuals() -> None:
                 ok = _run(["flatpak", "uninstall", "-y", pkg], use_sudo=True)
 
             status = f"{GREEN}[✓]{RESET}" if ok else f"{RED}[✗]{RESET}"
-            msg    = "removed successfully" if ok else "removal encountered an error"
+            if not ok:
+                msg = "removal encountered an error"
+            elif state.IS_DRY_RUN:
+                msg = "would be removed. Nothing was changed"
+            else:
+                msg = "removed successfully"
             center_print(f"  {status}  '{pkg}' {msg}.")
             print()
 

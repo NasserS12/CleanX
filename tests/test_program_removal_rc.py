@@ -226,3 +226,20 @@ def test_snap_removal_is_not_simulated_with_apt(system, monkeypatch):
     answer_yes(monkeypatch)
     pr.remove_program_and_residuals()
     assert not any(c[:2] == ["apt-get", "-s"] for c in system["calls"])
+
+
+def test_dry_run_says_would_be_removed_not_removed(system, monkeypatch, capsys):
+    monkeypatch.setattr(state, "IS_DRY_RUN", True)
+    type_in(monkeypatch, "vlc")
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    out = capsys.readouterr().out
+    assert "removed successfully" not in out
+    assert "'vlc' would be removed. Nothing was changed." in out
+
+
+def test_real_mode_still_says_removed(system, monkeypatch, capsys):
+    type_in(monkeypatch, "vlc")
+    answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert "'vlc' removed successfully." in capsys.readouterr().out
