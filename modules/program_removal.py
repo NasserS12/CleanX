@@ -10,7 +10,15 @@ import time
 from pathlib import Path
 
 from core import state
-from core.fs_utils import _apt_env, _run, _walk_size, delete_path_content, format_size
+from core.fs_utils import (
+    _apt_env,
+    _parse_simulated_installs,
+    _parse_simulated_removals,
+    _run,
+    _walk_size,
+    delete_path_content,
+    format_size,
+)
 from core.sudo import get_user_home
 from ui.colors import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW
 from ui.terminal import (
@@ -24,96 +32,112 @@ from ui.terminal import (
     wait_for_enter,
 )
 
+# Exact package names (":arch" is ignored). Packages that merely start
+# with one of these names (python3-pip, bash-completion, dbus-x11) are
+# not critical. A package whose removal would also pull out one of
+# these is still blocked: the APT simulation lists every package that
+# would go, and each one is checked here.
 _CRITICAL_PACKAGES: set[str] = {
-    "linux-base", "linux-image", "linux-headers", "grub", "grub2",
-    "grub-common", "grub-pc", "grub-efi", "systemd", "systemd-sysv",
+    "linux-base", "grub", "grub2", "grub2-common", "shim",
+    "systemd", "systemd-sysv", "systemd-boot", "systemd-boot-efi",
+    "systemd-cryptsetup", "systemd-resolved",
+    "initramfs-tools", "initramfs-tools-core", "initramfs-tools-bin",
+    "dracut", "dracut-core", "dracut-install",
     "init", "udev", "dbus", "libc6", "libc-bin", "apt", "dpkg",
     "bash", "coreutils", "util-linux", "mount", "sudo", "passwd",
+    "sudo-rs",  # provides sudo on newer Ubuntu (checked on 26.04)
     "login", "adduser", "base-files", "base-passwd", "sysvinit-utils",
-    "python3", "python3-minimal", "libpython3", "network-manager",
+    "python3", "python3-minimal", "network-manager",
     "ifupdown", "iproute2", "openssh-server", "openssh-client",
-    "gnome-shell", "ubuntu-desktop", "xorg", "xserver-xorg",
+    "gnome-shell", "ubuntu-minimal", "ubuntu-desktop",
+    "ubuntu-desktop-minimal", "xorg", "xserver-xorg",
 }
 
+# Families where every member is critical: kernels and their modules
+# (any version or flavour), and the GRUB and shim bootloader packages.
+# Each entry ends with "-" so it cannot match an unrelated name.
+_CRITICAL_PREFIXES: tuple[str, ...] = (
+    "linux-image-", "linux-modules-", "grub-", "shim-",
+)
+
+# Extra folder names (relative to ~/.config, ~/.local/share, ~/.cache
+# and ~ as a hidden dir) for programs whose data folder differs from
+# the package name. Never list a vendor folder shared by several
+# programs (~/.config/Google also holds Android Studio; ~/.mozilla holds
+# the Firefox profile next to folders such as native-messaging-hosts
+# that other Mozilla apps use): point at the program's own subfolder
+# instead, e.g. "mozilla/firefox" (~/.mozilla/firefox, and the XDG
+# location ~/.config/mozilla/firefox).
 _PKG_ALIASES: dict[str, list[str]] = {
-    "brave":            ["BraveSoftware", "brave", "brave-browser"],
-    "brave-browser":    ["BraveSoftware", "brave", "brave-browser"],
-    "google-chrome":    ["google-chrome", "google", "Google"],
-    "chromium":         ["chromium", "chromium-browser"],
-    "chromium-browser": ["chromium", "chromium-browser"],
-    "firefox":          ["firefox", "mozilla", "Mozilla"],
-    "thunderbird":      ["thunderbird", "Thunderbird", "mozilla"],
-    "vlc":              ["vlc"],
-    "gimp":             ["GIMP", "gimp"],
-    "libreoffice":      ["libreoffice", "LibreOffice"],
-    "vscode":           ["Code", "code", "vscode"],
-    "code":             ["Code", "code", "vscode"],
-    "discord":          ["discord", "Discord"],
-    "slack":            ["Slack", "slack"],
-    "spotify":          ["spotify", "Spotify"],
-    "telegram-desktop": ["TelegramDesktop", "telegram-desktop"],
-    "zoom":             ["zoom", "Zoom"],
-    "obs-studio":       ["obs-studio", "obs"],
-    "steam":            ["steam", "Steam"],
-    "skype":            ["skypeforlinux", "Skype"],
+    # Keys are real package names (APT, Snap). The package name itself
+    # and, for "-stable" packages, the name without "-stable"
+    # (google-chrome-stable -> google-chrome) are always searched, so
+    # only folders that differ from those are listed here.
+    "brave":                 ["BraveSoftware/Brave-Browser"],   # snap
+    "brave-browser":         ["BraveSoftware/Brave-Browser"],
+    "brave-browser-beta":    ["BraveSoftware/Brave-Browser-Beta"],
+    "brave-browser-nightly": ["BraveSoftware/Brave-Browser-Nightly"],
+    "chromium-browser":      ["chromium"],                      # Ubuntu
+    "firefox":               ["mozilla/firefox"],
+    "thunderbird":           ["Thunderbird"],
+    "gimp":                  ["GIMP"],
+    "libreoffice":           ["LibreOffice"],
+    "code":                  ["Code", "vscode"],
+    "vscode":                ["Code", "vscode"],
+    "code-insiders":         ["Code - Insiders", "vscode-insiders"],
+    "discord":               ["Discord"],
+    "zoom":                  ["Zoom"],
+    "obs-studio":            ["obs"],
+    "steam":                 ["steam", "Steam"],
+    "steam-launcher":        ["steam", "Steam"],                # Valve's deb
+    "steam-installer":       ["steam", "Steam"],                # Ubuntu
+    "skype":                 ["skypeforlinux", "Skype"],        # snap
+    "skypeforlinux":         ["skypeforlinux", "Skype"],
 }
 
 
-def _detect_package_manager(pkg: str) -> str | None:
-    """
-    Returns the package manager that owns the package:
-    'apt', 'snap', 'flatpak', or None if not found.
+# How each package manager is shown to the user. "apt-rc" is an APT
+# package that was removed but whose system config files are still
+# there (dpkg status "rc").
+_PM_LABELS: dict[str, str] = {
+    "apt":     "APT",
+    "apt-rc":  "APT, removed, config files left",
+    "snap":    "SNAP",
+    "flatpak": "FLATPAK",
+}
 
-    For flatpak: pkg may be a full app-ID (e.g. com.mitchellh.micro)
-    or a short name (e.g. micro). We match against the last dotted
-    component so both forms are recognised correctly.
-    """
-    try:
-        r = subprocess.run(
-            ["dpkg-query", "-W", "-f=${Status}", pkg],
-            capture_output=True, text=True, timeout=10
-        )
-        if r.returncode == 0 and "install ok installed" in r.stdout:
-            return "apt"
-    except Exception:
-        pass
 
-    try:
-        r = subprocess.run(["snap", "list", pkg], capture_output=True, text=True, timeout=10)
-        if r.returncode == 0 and pkg in r.stdout:
-            return "snap"
-    except Exception:
-        pass
+def _is_critical_package(name: str) -> bool:
+    name = name.split(":")[0]  # libc6:i386 is as critical as libc6
+    return name in _CRITICAL_PACKAGES or name.startswith(_CRITICAL_PREFIXES)
 
+
+def _simulate_apt_purge(pkg: str, autoremove: bool) -> tuple[list[str], list[str]] | None:
+    """Ask APT, without changing anything, what purging `pkg` would do.
+    Returns (packages removed, packages installed), or None if the
+    simulation failed. Read-only, so it also runs in Dry Run."""
+    cmd = ["apt-get", "-s", "purge", *(["--autoremove"] if autoremove else []), pkg]
     try:
-        r = subprocess.run(
-            ["flatpak", "list", "--app", "--columns=application"],
-            capture_output=True, text=True, timeout=10
-        )
-        if r.returncode == 0:
-            pkg_lower = pkg.lower()
-            for line in r.stdout.splitlines():
-                app_id = line.strip()
-                if not app_id:
-                    continue
-                short = app_id.split(".")[-1].lower()
-                if app_id.lower() == pkg_lower or short == pkg_lower:
-                    return "flatpak"
-    except Exception:
-        pass
-    return None
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=_apt_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    return _parse_simulated_removals(r.stdout), _parse_simulated_installs(r.stdout)
 
 
 def _get_apt_reverse_deps(pkg: str) -> list[str]:
-    """
-    Returns a list of installed packages that depend on `pkg`.
-    Uses apt-cache rdepends + dpkg-query to filter only installed ones.
-    """
+    """Installed packages that Depend or Pre-Depend on `pkg`. Without
+    the --no-* flags apt-cache also lists packages that only recommend,
+    suggest, enhance, conflict with, break or replace it (for example
+    ubuntu-desktop-minimal only Recommends firefox). Shown as a warning
+    only: whether a dependent would really go is decided by the APT
+    simulation, since a dependency can also be met by an alternative."""
     try:
         r = subprocess.run(
-            ["apt-cache", "rdepends", "--installed", pkg],
-            capture_output=True, text=True, timeout=15 , env=_apt_env()
-
+            ["apt-cache", "rdepends", "--installed", "--no-recommends", "--no-suggests",
+             "--no-enhances", "--no-conflicts", "--no-breaks", "--no-replaces", pkg],
+            capture_output=True, text=True, timeout=15, env=_apt_env(),
         )
         deps: list[str] = []
         capture = False
@@ -130,7 +154,109 @@ def _get_apt_reverse_deps(pkg: str) -> list[str]:
         return []
 
 
-def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
+def _program_key(name: str, pm: str | None) -> str:
+    """Name used to tell that two packages are copies of one program:
+    the last part of a Flatpak ID (org.mozilla.firefox -> firefox), else
+    the package name without "-stable" and ":arch"."""
+    if pm == "flatpak" and "." in name:
+        return name.split(".")[-1].lower()
+    return name.split(":")[0].removesuffix("-stable").lower()
+
+
+_PM_QUERY_NAMES = {"apt": "dpkg-query", "snap": "snap list", "flatpak": "flatpak list"}
+_PM_PLURALS = {"apt": "APT packages", "snap": "snaps", "flatpak": "Flatpak apps"}
+
+
+def _installed_copies() -> dict[str, set[str]]:
+    """Installed APT packages, snaps and Flatpak apps. Read-only.
+    "failed" holds each package manager whose query failed (error
+    status, timeout): what it has installed is unknown, so folders that
+    could belong to it must be kept. A command that is not there at all
+    means nothing is installed with it."""
+    copies: dict[str, set[str]] = {"apt": set(), "snap": set(), "flatpak": set(), "failed": set()}
+    queries = [
+        ("apt", ["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${binary:Package}\n"]),
+        ("snap", ["snap", "list"]),
+        ("flatpak", ["flatpak", "list", "--app", "--columns=application"]),
+    ]
+    for pm, cmd in queries:
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        except FileNotFoundError:
+            continue  # not installed: nothing installed with it
+        except Exception:
+            copies["failed"].add(pm)
+            continue
+        if r.returncode != 0:
+            copies["failed"].add(pm)
+            continue
+        lines = r.stdout.splitlines()
+        if pm == "snap":
+            # "Name Version Rev ..." header; no header means no snaps.
+            lines = lines[1:] if lines and lines[0].startswith("Name") else []
+        for line in lines:
+            parts = line.split()
+            if pm == "apt":
+                if len(parts) == 2 and parts[0][1:2] == "i":
+                    copies["apt"].add(parts[1].split(":")[0])
+            elif parts:
+                copies[pm].add(parts[0])
+    return copies
+
+
+def _owned_by_other_copy(path: Path, pkg: str, pm: str | None,
+                         installed: dict[str, set[str]] | None, home: Path) -> str | None:
+    """Why `path` must be kept because another installed copy still uses
+    it ("snap firefox is still installed"), or None."""
+    if not installed:
+        return None
+    try:
+        rel = path.relative_to(home).parts
+    except ValueError:
+        rel = ()
+    failed = installed.get("failed", set())
+
+    def unknown(other_pm: str) -> str:
+        return f"could not check installed {_PM_PLURALS[other_pm]}"
+
+    if len(rel) >= 2 and rel[0] == "snap":
+        name = rel[1]
+        if pm == "snap" and name == pkg:
+            return None
+        if "snap" in failed:
+            return unknown("snap")
+        if name in installed.get("snap", set()):
+            return f"snap {name} is still installed"
+        return None
+    if len(rel) >= 3 and rel[:2] == (".var", "app"):
+        app = rel[2]
+        if pm == "flatpak" and app == pkg:
+            return None
+        if "flatpak" in failed:
+            return unknown("flatpak")
+        if app in installed.get("flatpak", set()):
+            return f"Flatpak {app} is still installed"
+        return None
+    # Shared folders: an unknown package manager may hold another copy.
+    # The one doing the removal does not count: the copy it holds under
+    # this name is the one being removed.
+    removing = {"apt-rc": "apt"}.get(pm, pm)
+    for other_pm in ("apt", "snap", "flatpak"):
+        if other_pm in failed and other_pm != removing:
+            return unknown(other_pm)
+    key = _program_key(pkg, pm)
+    for other_pm, label in (("apt", "APT"), ("snap", "snap"), ("flatpak", "Flatpak")):
+        for name in sorted(installed.get(other_pm, set())):
+            if name == pkg and other_pm == {"apt-rc": "apt"}.get(pm, pm):
+                continue
+            if _program_key(name, other_pm) == key:
+                return f"{label} {name} is still installed and may use it"
+    return None
+
+
+def _collect_residuals(pkg: str, pm: str | None = None,
+                       installed: dict[str, set[str]] | None = None,
+                       kept: list[tuple[Path, str]] | None = None) -> list[dict]:
     """
     Builds a list of residual paths associated with `pkg`.
     Checks standard XDG dirs, Snap user data, known aliases, and
@@ -140,6 +266,15 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
     The primary sandbox data lives at ~/.var/app/<AppID>/ and contains
     all user config/cache/data. We also derive the short name from the
     last dotted segment to search common XDG dirs.
+
+    `installed` ({"apt": names, "snap": names, "flatpak": app IDs}, from
+    _installed_copies()) is what is still installed. A folder that
+    belongs to another installed copy is never offered: ~/snap/<name>
+    while that snap is installed, ~/.var/app/<id> while that Flatpak is
+    installed, and the shared folders (~/.config, ~/.<name>, ...) while
+    any other copy of the same program is installed, since classic
+    snaps use them like the deb does. Each folder left out is added to
+    `kept` with the reason. None means nothing else is installed.
     """
     home = get_user_home()
 
@@ -151,8 +286,12 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
             + _PKG_ALIASES.get(pkg, [])
         ))
     else:
-        short_name = pkg
-        search_names = list(dict.fromkeys([pkg] + _PKG_ALIASES.get(pkg, [])))
+        short_name = pkg.removesuffix("-stable")
+        search_names = list(dict.fromkeys(
+            [pkg, short_name]
+            + _PKG_ALIASES.get(pkg, [])
+            + _PKG_ALIASES.get(short_name, [])
+        ))
 
     raw_candidates: list[tuple[Path, str]] = []
 
@@ -172,6 +311,10 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
     raw_candidates.append((home / "snap" / pkg, f"Snap user data (~/snap/{pkg})"))
 
     glob_term = short_name.lower()
+    # Whole name only: "micro" must not match "microsoft", and a
+    # channel or fork must not match its sibling ("google-chrome" vs
+    # "google-chrome-beta", "code" vs "code - oss").
+    glob_re = re.compile(r'\b' + re.escape(glob_term) + r'(?!\w|\s*-)')
     for search_base, label_prefix, short_base in [
         (home / ".config",      "User config (glob)", "~/.config"),
         (home / ".local/share", "User data (glob)",   "~/.local/share"),
@@ -180,7 +323,7 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
         try:
             if search_base.is_dir():
                 for child in search_base.iterdir():
-                    if re.search(r'\b' + re.escape(glob_term) + r'\b', child.name.lower()):
+                    if glob_re.search(child.name.lower()):
                         already = any(p == child for p, _ in raw_candidates)
                         if not already:
                             raw_candidates.append((child, f"{label_prefix} ({short_base}/{child.name})"))
@@ -199,6 +342,11 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
         seen.add(resolved)
         if not path.exists():
             continue
+        reason = _owned_by_other_copy(path, pkg, pm, installed, home)
+        if reason:
+            if kept is not None:
+                kept.append((path, reason))
+            continue
         size = _walk_size(path)
         residuals.append({
             "path":       path,
@@ -211,21 +359,28 @@ def _collect_residuals(pkg: str, pm: str | None = None) -> list[dict]:
 
 
 def _search_packages(query: str) -> list[tuple[str, str]]:
-    """Search all package managers for installed packages with names containing *query*.
-    Returns a sorted list of (pm_name, package_name)."""
+    """Search all package managers for packages whose name starts with
+    *query*: installed ones, and APT packages removed with their config
+    files left ("apt-rc"). Returns a sorted list of (pm, package_name)."""
     results: list[tuple[str, str]] = []
     q = query.lower()
 
     try:
+        # db:Status-Abbrev is not translated, so this needs no locale fix.
+        # The 2nd letter is the state: "i" installed, "c" only config
+        # files left (removed, not purged). Other states are skipped.
         r = subprocess.run(
-            ["dpkg", "--get-selections"],
+            ["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${binary:Package}\n"],
             capture_output=True, text=True, timeout=15
         )
         for line in r.stdout.splitlines():
             parts = line.split()
-            if (len(parts) >= 1 and parts[0].lower().startswith(q)
-                    and (len(parts) < 2 or parts[1] == "install")):
-                results.append(("apt", parts[0]))
+            if len(parts) != 2 or len(parts[0]) < 2 or not parts[1].lower().startswith(q):
+                continue
+            if parts[0][1] == "i":
+                results.append(("apt", parts[1]))
+            elif parts[0][1] == "c":
+                results.append(("apt-rc", parts[1]))
     except Exception:
         pass
 
@@ -306,20 +461,22 @@ def remove_program_and_residuals() -> None:
         candidates = _search_packages(raw)
 
         if not candidates:
-            center_print(f"{RED}  [✗] No installed packages match '{raw}'.{RESET}")
-            time.sleep(2)
+            center_print(f"{YELLOW}  [!] No installed or removed package matches '{raw}'.{RESET}")
+            if ask_yes_no(f"{YELLOW}  [?] Scan your home folder for leftover files named '{raw}' instead?{RESET}"):
+                candidates = [(None, raw)]
+                break
             continue
 
         break
 
     if len(candidates) == 1:
-        pkg = candidates[0][1]
-        center_print(f"  {GREEN}[✓]{RESET}  Found: {BOLD}{pkg}{RESET}")
+        pm, pkg = candidates[0]
+        center_print(f"  {GREEN}[✓]{RESET}  {'Found' if pm else 'Name'}: {BOLD}{pkg}{RESET}")
         print()
     else:
         center_print(f"{YELLOW}  [!] Multiple packages matching '{raw}':{RESET}\n")
         for i, (pm, name) in enumerate(candidates, 1):
-            center_print(f"  {GREEN}{BOLD}[{i}]{RESET}  {name:<35}  {DIM}({pm.upper()}){RESET}")
+            center_print(f"  {GREEN}{BOLD}[{i}]{RESET}  {name:<35}  {DIM}({_PM_LABELS[pm]}){RESET}")
         print()
         center_print(f"  {RED}{BOLD}[0]{RESET}  Cancel")
         print()
@@ -328,12 +485,12 @@ def remove_program_and_residuals() -> None:
             center_print(f"{YELLOW}  [-] Cancelled.{RESET}")
             wait_for_enter()
             return
-        pkg = candidates[int(choice) - 1][1]
+        pm, pkg = candidates[int(choice) - 1]
         print()
         center_print(f"  {GREEN}[✓]{RESET}  Selected: {BOLD}{pkg}{RESET}")
         print()
 
-    if pkg in _CRITICAL_PACKAGES or any(pkg.startswith(cp) for cp in _CRITICAL_PACKAGES):
+    if _is_critical_package(pkg):
         center_print(f"{RED}  [✗] BLOCKED: '{pkg}' is a critical system package.{RESET}")
         center_print(f"{RED}       Removing it could render your system unbootable.{RESET}")
         wait_for_enter()
@@ -343,35 +500,20 @@ def remove_program_and_residuals() -> None:
     center_print(f"{CYAN}  [*] Analyzing '{pkg}'...{RESET}")
     print()
 
-    pm = _detect_package_manager(pkg)
     if pm is None:
-        center_print(f"{YELLOW}  [!] '{pkg}' is not installed via APT, Snap, or Flatpak.{RESET}")
-        center_print(f"{DIM}       Proceeding to scan for residual files only...{RESET}")
+        center_print(f"{YELLOW}  [!] '{pkg}' is not a package known to APT, Snap, or Flatpak.{RESET}")
+        center_print(f"{DIM}       Scanning for residual files only...{RESET}")
         print()
     else:
-        center_print(f"  {GREEN}[✓]{RESET}  Found via {BOLD}{pm.upper()}{RESET}")
+        center_print(f"  {GREEN}[✓]{RESET}  Found via {BOLD}{_PM_LABELS[pm]}{RESET}")
         print()
 
-    critical_rdeps: list[str] = []
-    normal_rdeps:   list[str] = []
+    normal_rdeps: list[str] = []
     if pm == "apt":
         center_print(f"{CYAN}  [*] Checking reverse dependencies...{RESET}")
-        rdeps = _get_apt_reverse_deps(pkg)
-        if rdeps:
-            for dep in rdeps:
-                if dep in _CRITICAL_PACKAGES or any(dep.startswith(cp) for cp in _CRITICAL_PACKAGES):
-                    critical_rdeps.append(dep)
-                else:
-                    normal_rdeps.append(dep)
-
-        if critical_rdeps:
-            print()
-            center_print(f"{RED}{BOLD}  [✗] HARD BLOCK: Removing '{pkg}' will break CRITICAL system packages:{RESET}")
-            for dep in critical_rdeps:
-                center_print(f"      {RED}→  {dep}{RESET}")
-            center_print(f"{RED}       Operation aborted to protect system integrity.{RESET}")
-            wait_for_enter()
-            return
+        # Critical dependents are listed too, not blocked here: the APT
+        # simulation below blocks if one of them would really be removed.
+        normal_rdeps = sorted(_get_apt_reverse_deps(pkg))
 
         if normal_rdeps:
             print()
@@ -381,7 +523,7 @@ def remove_program_and_residuals() -> None:
             if len(normal_rdeps) > 20:
                 center_print(f"      {DIM}... and {len(normal_rdeps) - 20} more{RESET}")
             print()
-            center_print(f"{YELLOW}  [!] These packages may break or be removed alongside '{pkg}'.{RESET}")
+            center_print(f"{YELLOW}  [!] These packages may break or be removed alongside '{pkg}'. The APT check below shows which.{RESET}")
             print()
             if not ask_yes_no(f"{RED}  [?] Proceed despite dependent packages?{RESET}", default_no=True):
                 print()
@@ -394,7 +536,20 @@ def remove_program_and_residuals() -> None:
 
     center_print(f"{CYAN}  [*] Scanning for residual files and directories...{RESET}")
     print()
-    residuals = _collect_residuals(pkg, pm=pm)
+    # Foreign-architecture packages ("libgl1:i386") keep the same folders.
+    kept: list[tuple[Path, str]] = []
+    installed = _installed_copies()
+    for failed_pm in sorted(installed.get("failed", set())):
+        center_print(f"{YELLOW}  [!] Could not check installed {_PM_PLURALS[failed_pm]} ({_PM_QUERY_NAMES[failed_pm]} failed).{RESET}")
+        center_print(f"{YELLOW}      Folders that could belong to them are kept.{RESET}")
+    residuals = _collect_residuals(pkg.split(":")[0], pm=pm, installed=installed, kept=kept)
+    if kept:
+        center_print(f"{CYAN}  [i] Kept {len(kept)} folder(s) that another installed copy still uses:{RESET}")
+        home = get_user_home()
+        for path, reason in kept:
+            shown = f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
+            center_print(f"      {DIM}{shown}  ({reason}){RESET}")
+        print()
 
     if residuals:
         center_print(f"{YELLOW}  [!] Residual footprint found:{RESET}\n")
@@ -421,23 +576,68 @@ def remove_program_and_residuals() -> None:
         center_print(f"{RED}  [!] WARNING: PURGE IS PERMANENT.{RESET}")
     print()
 
+    extra = 0
+    if pm in ("apt", "apt-rc"):
+        # Simulate exactly the command that will run, so every package
+        # APT would take with it is shown before asking.
+        center_print(f"{CYAN}  [*] Asking APT what purging '{pkg}' would change...{RESET}")
+        sim = _simulate_apt_purge(pkg, autoremove=(pm == "apt"))
+        if sim is None:
+            center_print(f"{RED}  [✗] Could not simulate the removal with APT. Nothing was removed.{RESET}")
+            wait_for_enter()
+            return
+        removed, installed = sim
+        critical = [p for p in removed if _is_critical_package(p)]
+        if critical:
+            center_print(f"{RED}{BOLD}  [✗] HARD BLOCK: APT would also remove CRITICAL system packages:{RESET}")
+            for p in critical:
+                center_print(f"      {RED}→  {p}{RESET}")
+            center_print(f"{RED}       Operation aborted to protect system integrity.{RESET}")
+            wait_for_enter()
+            return
+        extra = len([p for p in removed if p.split(":")[0] != pkg.split(":")[0]])
+        print()
+        center_print(f"{YELLOW}  [!] APT would purge {len(removed)} package(s), config files included:{RESET}")
+        for p in removed:
+            tag = "" if p.split(":")[0] == pkg.split(":")[0] else f"  {YELLOW}(also removed){RESET}"
+            center_print(f"      {DIM}→{RESET}  {p}{tag}")
+        if installed:
+            center_print(f"{YELLOW}  [!] APT would also install:{RESET}")
+            for p in installed:
+                center_print(f"      {DIM}+{RESET}  {p}")
+        print()
+
     if pm is not None:
-        prompt = f"Remove '{pkg}' via {pm.upper()} now?" if not state.IS_DRY_RUN else f"Simulate removal of '{pkg}'?"
+        others = f" and the {extra} other package(s) listed above" if extra else ""
+        if pm == "apt-rc":
+            prompt = f"Purge the config files '{pkg}' left in the system now?"
+        else:
+            prompt = f"Remove '{pkg}'{others} via {_PM_LABELS[pm]} now?"
+        if state.IS_DRY_RUN:
+            prompt = f"Simulate removal of '{pkg}'{others}?"
         if ask_yes_no(f"{YELLOW}  [?] {prompt}{RESET}"):
             print()
             center_print(f"{CYAN}  [*] {'Removing' if not state.IS_DRY_RUN else 'Simulating removal of'} '{pkg}'...{RESET}\n")
             ok = False
             if pm == "apt":
+                # Same command as the simulation shown above.
+                ok = _run(["apt-get", "purge", "--autoremove", "-y", pkg], use_sudo=True)
+            elif pm == "apt-rc":
+                # Nothing is installed any more, so nothing can be
+                # autoremoved: only the leftover config files go.
                 ok = _run(["apt-get", "purge", "-y", pkg], use_sudo=True)
-                if ok:
-                    _run(["apt-get", "autoremove", "-y"], use_sudo=True)
             elif pm == "snap":
                 ok = _run(["snap", "remove", "--purge", pkg], use_sudo=True)
             elif pm == "flatpak":
                 ok = _run(["flatpak", "uninstall", "-y", pkg], use_sudo=True)
 
             status = f"{GREEN}[✓]{RESET}" if ok else f"{RED}[✗]{RESET}"
-            msg    = "removed successfully" if ok else "removal encountered an error"
+            if not ok:
+                msg = "removal encountered an error"
+            elif state.IS_DRY_RUN:
+                msg = "would be removed. Nothing was changed"
+            else:
+                msg = "removed successfully"
             center_print(f"  {status}  '{pkg}' {msg}.")
             print()
 

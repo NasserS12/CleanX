@@ -73,6 +73,20 @@ def _apt_env() -> dict:
     env["LANG"] = "C"
     return env
 
+def _parse_simulated_removals(out: str) -> list[str]:
+    """Package names from the "Remv <pkg>" / "Purg <pkg>" lines of an
+    `apt-get -s` run in the C locale. Unlike the "will be REMOVED"
+    list, these lines are one package each and carry no "*" marker."""
+    return [line.split()[1] for line in out.splitlines()
+            if line.startswith(("Remv ", "Purg ")) and len(line.split()) > 1]
+
+
+def _parse_simulated_installs(out: str) -> list[str]:
+    """Package names from the "Inst <pkg>" lines of an `apt-get -s` run."""
+    return [line.split()[1] for line in out.splitlines()
+            if line.startswith("Inst ") and len(line.split()) > 1]
+
+
 def format_size(b: int) -> str:
     if b <= 0:
         return "0 B"
@@ -149,14 +163,32 @@ def print_described_table(targets: list[dict], title: str = "") -> int:
     return total
 
 
-def _run(cmd: list[str], use_sudo: bool = False) -> bool:
+_RUN_TIMEOUT = 60
+
+# Killing one of these halfway can leave packages unpacked but not
+# configured, and a large purge or snap refresh can take minutes, so
+# they get no time limit unless the caller passes one.
+_PACKAGE_MANAGERS = frozenset({"apt-get", "apt", "dpkg", "snap", "flatpak"})
+
+_DEFAULT = object()
+
+
+def _run(cmd: list[str], use_sudo: bool = False, timeout: float | None | object = _DEFAULT) -> bool:
+    """Run a mutating command (or only print it in Dry Run); True on
+    exit status 0. `timeout` is in seconds, None for no limit; by
+    default package managers have no limit and everything else gets
+    _RUN_TIMEOUT. A command that times out is killed and counts as
+    failed."""
     if use_sudo and cmd[0] != 'sudo':
         cmd = ['sudo'] + cmd
+    if timeout is _DEFAULT:
+        program = cmd[1] if cmd[0] == 'sudo' and len(cmd) > 1 else cmd[0]
+        timeout = None if program in _PACKAGE_MANAGERS else _RUN_TIMEOUT
     if state.IS_DRY_RUN:
         center_print(f"    {DIM}[DRY RUN] Would execute: {' '.join(cmd)}{RESET}")
         return True
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=60)
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
         return r.returncode == 0
     except Exception:
         return False
@@ -193,7 +225,7 @@ def delete_path_content(path: Path, delete_root: bool = False) -> bool:
     # symlink itself is still there on disk. Without the extra
     # `or path.is_symlink()` check, this function would silently no-op
     # on every broken symlink passed to it — which is exactly the
-    # "Broken System Symlinks" cleanup feature's main use case. This
+    # "Broken Symlinks in Home Folder" cleanup's main use case. This
     # was a pre-existing bug in the original single-file version,
     # discovered while testing the protected-path fix below.
     if not path.exists() and not path.is_symlink():
@@ -235,13 +267,42 @@ def _find_recursive_targets(root: Path, name_pattern: str, skip_folders: set[str
     return found, total_size
 
 
+# Folders under the log root that are never scanned for old logs. The
+# Ubuntu installer writes <name>.log.<PID> files there: the only copy of
+# the install logs, which only look like rotated logs.
+_LOG_SKIP_DIRS = frozenset({"installer"})
+
+
 def _find_dead_logs(root: Path) -> tuple[list[Path], int]:
-    found: list[Path] = []
-    total = 0
+    """Old rotated logs under `root` (names ending in .gz, .<number> or
+    .old). Regular files only. A file that a symlink under `root` points
+    to is still someone's current log and is never listed, whatever its
+    name, and nothing in _LOG_SKIP_DIRS is listed."""
     pattern = re.compile(r'.*\.(gz|\d+|old)$')
+    candidates: list[Path] = []
+    link_targets: set[Path] = set()
     try:
         for f in root.rglob("*"):
+            if f.is_symlink():
+                try:
+                    link_targets.add(f.resolve())
+                except (OSError, RuntimeError):
+                    pass
+                continue
+            rel = f.relative_to(root).parts
+            if rel[0] in _LOG_SKIP_DIRS:
+                continue
             if f.is_file() and pattern.match(f.name):
-                found.append(f); total += f.stat().st_size
+                candidates.append(f)
     except Exception: pass
+    found: list[Path] = []
+    total = 0
+    for f in candidates:
+        try:
+            if f.resolve() in link_targets:
+                continue
+            total += f.stat().st_size
+        except OSError:
+            continue
+        found.append(f)
     return found, total
