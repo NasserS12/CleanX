@@ -23,6 +23,8 @@ def manage_orphaned_packages() -> None:
     center_print(f"{YELLOW}  [!] Identified {len(orphans)} orphaned packages:{RESET}\n")
     for pkg in sorted(orphans): center_print(f"    {DIM}→{RESET}  {pkg}")
     print()
+    center_print(f"{DIM}  These were installed for other programs, and nothing needs them any more.{RESET}")
+    print()
 
     prompt = "Purge all listed orphaned dependencies?" if not state.IS_DRY_RUN else "Simulate orphaned package purge?"
     if ask_yes_no(f"{YELLOW}  [?] {prompt}{RESET}"):

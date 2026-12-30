@@ -74,3 +74,8 @@ def test_shows_real_package_names(apt, capsys):
     out = capsys.readouterr().out
     assert "libfoo1" in out
     assert "libfoo1*" not in out
+
+
+def test_screen_explains_what_an_orphan_is(apt, capsys):
+    op.manage_orphaned_packages()
+    assert "These were installed for other programs, and nothing needs them any more." in capsys.readouterr().out
