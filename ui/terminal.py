@@ -147,6 +147,24 @@ def ask_selection(prompt: str, count: int) -> list[int]:
         center_print(f"{RED}  [!] Enter numbers from 1 to {count}, a range like 2-4, or all.{RESET}")
 
 
+def _choice_hint(options: list[str]) -> str:
+    """What the user may type, e.g. "Please choose 0, 1 or 2." A run of
+    more than four numbers is said as a range; letters are shown once,
+    in upper case."""
+    nums = sorted({int(o) for o in options if o.isdigit()})
+    letters = list(dict.fromkeys(o.upper() for o in options if not o.isdigit()))
+    if len(nums) > 4 and nums == list(range(nums[0], nums[-1] + 1)):
+        parts = [f"a number from {nums[0]} to {nums[-1]}"]
+        sep = ", or "
+    else:
+        parts = [str(n) for n in nums]
+        sep = " or "
+    parts += letters
+    if len(parts) == 1:
+        return f"Please choose {parts[0]}."
+    return f"Please choose {', '.join(parts[:-1])}{sep}{parts[-1]}."
+
+
 def ask_choice(options: list[str]) -> str:
     _flush_stdin()
     while True:
@@ -155,7 +173,7 @@ def ask_choice(options: list[str]) -> str:
             raw = input(" " * max(0, c // 2 - 3) + "  ➜  ").strip()
             if raw in options:
                 return raw
-            center_print(f"{RED}  [!] Operational mismatch: '{raw}' is not valid.{RESET}")
+            center_print(f"{RED}  [!] {_choice_hint(options)}{RESET}")
             time.sleep(1.2)
             print("\033[A\r\033[K" * 2, end="", flush=True)
         except (KeyboardInterrupt, EOFError):
