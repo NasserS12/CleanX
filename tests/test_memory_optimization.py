@@ -162,3 +162,24 @@ def test_real_mode_still_shows_done_and_new_snapshot(tmp_path, monkeypatch, comm
     assert "Done." in out
     assert "New Memory Snapshot" in out
     assert commands.count(["free", "-h"]) == 2
+
+
+def test_swapoff_has_no_time_limit_but_swapon_keeps_it(tmp_path, monkeypatch, commands, capsys):
+    # On a USB drive swapoff moved 22 MB/s, so 1.3 GB of used swap already
+    # takes more than the 60-second default. The precheck has made sure
+    # the data fits in RAM, so wait for it.
+    timeouts = {}
+    real_run = mo._run
+
+    def spy(cmd, use_sudo=False, **kwargs):
+        timeouts[cmd[0]] = kwargs.get("timeout", "default")
+        return real_run(cmd, use_sudo, **kwargs)
+
+    monkeypatch.setattr(mo, "_run", spy)
+    write_proc(tmp_path, monkeypatch, 8 * GIB, 6 * GIB, [
+        "/swap.img                               file\t\t4194300\t\t2097152\t\t-2",
+    ])
+    mo.manage_memory_optimization()
+    assert timeouts["swapoff"] is None
+    assert timeouts["swapon"] == "default"
+    assert "several minutes" in capsys.readouterr().out

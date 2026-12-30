@@ -74,7 +74,10 @@ def _cycle_swap(swaps: list[dict]) -> bool:
     ok = True
     turned_off: list[dict] = []
     for s in swaps:
-        if _run(["swapoff", s["device"]], True):
+        # No time limit: on a slow drive swapoff reads back about 20 MB/s,
+        # so a few GB take minutes, and the caller has already checked
+        # that the data fits in RAM. Ctrl+C still reaches swapoff.
+        if _run(["swapoff", s["device"]], True, timeout=None):
             turned_off.append(s)
         else:
             ok = False
@@ -142,6 +145,7 @@ def manage_memory_optimization() -> None:
 
         if cycle:
             center_print(f"{CYAN}  [*] Cycling swap (moving data back to RAM)...{RESET}")
+            center_print(f"{DIM}      This can take several minutes on a slow drive. Please wait.{RESET}")
             _cycle_swap(swaps)
 
         if state.IS_DRY_RUN:
