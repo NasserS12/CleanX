@@ -1,3 +1,5 @@
+import subprocess
+
 import pytest
 
 from modules import program_removal as pr
@@ -60,3 +62,51 @@ def test_lookalike_package_reaches_the_confirm_prompt(system, monkeypatch):
     rc.answer_yes(monkeypatch)
     pr.remove_program_and_residuals()
     assert system["run"] == [["apt-get", "purge", "--autoremove", "-y", "vlc"]]
+
+
+# `apt-cache rdepends --installed firefox` on Ubuntu 26.04 lists
+# ubuntu-desktop-minimal, which only Recommends firefox; purging firefox
+# does not remove it.
+RDEPENDS_FIREFOX = "firefox\nReverse Depends:\n  ubuntu-desktop-minimal\n  hunspell-en-us\n  ubuntu-desktop-minimal\n"
+
+
+def with_rdepends(monkeypatch, output):
+    """Make `apt-cache rdepends` print `output`; record its arguments."""
+    seen = []
+    inner = subprocess.run
+
+    def fake(cmd, *args, **kwargs):
+        if cmd[:2] == ["apt-cache", "rdepends"]:
+            seen.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, output, "")
+        return inner(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    return seen
+
+
+def test_rdepends_asks_only_for_real_dependencies(system, monkeypatch):
+    seen = with_rdepends(monkeypatch, "vlc\nReverse Depends:\n")
+    pr._get_apt_reverse_deps("vlc")
+    flags = set(seen[0])
+    assert {"--installed", "--no-recommends", "--no-suggests", "--no-enhances",
+            "--no-conflicts", "--no-breaks", "--no-replaces"} <= flags
+
+
+def test_critical_reverse_dependency_alone_does_not_block(system, monkeypatch, capsys):
+    # The APT simulation removes only vlc, so nothing critical goes.
+    with_rdepends(monkeypatch, RDEPENDS_FIREFOX.replace("firefox", "vlc"))
+    rc.type_in(monkeypatch, "vlc")
+    rc.answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == [["apt-get", "purge", "--autoremove", "-y", "vlc"]]
+    assert "will break CRITICAL" not in capsys.readouterr().out
+
+
+def test_simulation_still_blocks_when_critical_package_would_go(system, monkeypatch):
+    with_rdepends(monkeypatch, "vlc\nReverse Depends:\n  ubuntu-desktop-minimal\n")
+    system["sim"]["vlc"] = (0, "Purg vlc [1]\nPurg ubuntu-desktop-minimal [1]\n")
+    rc.type_in(monkeypatch, "vlc")
+    rc.answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == []

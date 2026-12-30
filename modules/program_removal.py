@@ -127,15 +127,17 @@ def _simulate_apt_purge(pkg: str, autoremove: bool) -> tuple[list[str], list[str
 
 
 def _get_apt_reverse_deps(pkg: str) -> list[str]:
-    """
-    Returns a list of installed packages that depend on `pkg`.
-    Uses apt-cache rdepends + dpkg-query to filter only installed ones.
-    """
+    """Installed packages that Depend or Pre-Depend on `pkg`. Without
+    the --no-* flags apt-cache also lists packages that only recommend,
+    suggest, enhance, conflict with, break or replace it (for example
+    ubuntu-desktop-minimal only Recommends firefox). Shown as a warning
+    only: whether a dependent would really go is decided by the APT
+    simulation, since a dependency can also be met by an alternative."""
     try:
         r = subprocess.run(
-            ["apt-cache", "rdepends", "--installed", pkg],
-            capture_output=True, text=True, timeout=15 , env=_apt_env()
-
+            ["apt-cache", "rdepends", "--installed", "--no-recommends", "--no-suggests",
+             "--no-enhances", "--no-conflicts", "--no-breaks", "--no-replaces", pkg],
+            capture_output=True, text=True, timeout=15, env=_apt_env(),
         )
         deps: list[str] = []
         capture = False
@@ -390,26 +392,12 @@ def remove_program_and_residuals() -> None:
         center_print(f"  {GREEN}[✓]{RESET}  Found via {BOLD}{_PM_LABELS[pm]}{RESET}")
         print()
 
-    critical_rdeps: list[str] = []
-    normal_rdeps:   list[str] = []
+    normal_rdeps: list[str] = []
     if pm == "apt":
         center_print(f"{CYAN}  [*] Checking reverse dependencies...{RESET}")
-        rdeps = _get_apt_reverse_deps(pkg)
-        if rdeps:
-            for dep in rdeps:
-                if _is_critical_package(dep):
-                    critical_rdeps.append(dep)
-                else:
-                    normal_rdeps.append(dep)
-
-        if critical_rdeps:
-            print()
-            center_print(f"{RED}{BOLD}  [✗] HARD BLOCK: Removing '{pkg}' will break CRITICAL system packages:{RESET}")
-            for dep in critical_rdeps:
-                center_print(f"      {RED}→  {dep}{RESET}")
-            center_print(f"{RED}       Operation aborted to protect system integrity.{RESET}")
-            wait_for_enter()
-            return
+        # Critical dependents are listed too, not blocked here: the APT
+        # simulation below blocks if one of them would really be removed.
+        normal_rdeps = sorted(_get_apt_reverse_deps(pkg))
 
         if normal_rdeps:
             print()
@@ -419,7 +407,7 @@ def remove_program_and_residuals() -> None:
             if len(normal_rdeps) > 20:
                 center_print(f"      {DIM}... and {len(normal_rdeps) - 20} more{RESET}")
             print()
-            center_print(f"{YELLOW}  [!] These packages may break or be removed alongside '{pkg}'.{RESET}")
+            center_print(f"{YELLOW}  [!] These packages may break or be removed alongside '{pkg}'. The APT check below shows which.{RESET}")
             print()
             if not ask_yes_no(f"{RED}  [?] Proceed despite dependent packages?{RESET}", default_no=True):
                 print()

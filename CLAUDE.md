@@ -77,5 +77,5 @@ v1.1.1 is released (2026-12-29, tag on `main` @ bb045f8). Work for v1.2.0 happen
   - Done: P1 #16, `_run()` takes `timeout=`; package managers default to no limit, everything else to 60 s.
   - P1 is complete. The user is testing `release/v1.2.0` on a real Ubuntu 26.04.1 machine (a separate tester session writes `report.md`); then CHANGELOG, version bump and release date, after their OK.
   - Fixed from testing: bug 1, System Cache Sweeper "Archived System Logs" deleted the only copies of the install logs in `/var/log/installer` (`<name>.log.<PID>`, pointed to by `<name>.log` symlinks). `_find_dead_logs()` now skips `installer/` and never lists a file that a symlink under `/var/log` points to. Pre-existing since before v1.2.0. This machine's installer logs are already gone (3 dangling symlinks).
-  - Waiting for the rest of the tester report.
+  - Fixed from testing: bug 2, the APT `firefox` was hard-blocked because `apt-cache rdepends` also lists packages that only Recommend it (`ubuntu-desktop-minimal`). `_get_apt_reverse_deps()` now lists only Depends/Pre-Depends, as a warning; the hard block comes only from the APT simulation.
 - v2.0.0: P2 new features; update README to match.
