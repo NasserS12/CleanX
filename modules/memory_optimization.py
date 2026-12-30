@@ -136,7 +136,8 @@ def manage_memory_optimization() -> None:
         center_print(f"  {DIM}3.{RESET} Cycle swap: {', '.join(s['device'] for s in swaps)}")
     print()
 
-    if ask_yes_no(f"{YELLOW}  [?] Initiate memory optimization routine?{RESET}"):
+    question = "Initiate memory optimization routine?" if cycle else "Clear the page cache only? Swap will not be touched."
+    if ask_yes_no(f"{YELLOW}  [?] {question}{RESET}"):
         center_print(f"\n{CYAN}  [*] Synchronizing buffers...{RESET}")
         _run(['sync'], True)
 
@@ -151,7 +152,7 @@ def manage_memory_optimization() -> None:
         if state.IS_DRY_RUN:
             center_print(f"\n{GREEN}  [✓] Dry run complete. Nothing was changed.{RESET}")
         else:
-            center_print(f"\n{GREEN}  [✓] Done.{RESET}")
+            center_print(f"\n{GREEN}  [✓] Done.{'' if cycle else ' Swap was not changed.'}{RESET}")
             center_print(f"{CYAN}  [*] New Memory Snapshot:{RESET}")
             subprocess.run(['free', '-h'])
     else:

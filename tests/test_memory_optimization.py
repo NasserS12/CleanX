@@ -183,3 +183,32 @@ def test_swapoff_has_no_time_limit_but_swapon_keeps_it(tmp_path, monkeypatch, co
     assert timeouts["swapoff"] is None
     assert timeouts["swapon"] == "default"
     assert "several minutes" in capsys.readouterr().out
+
+
+def run_and_capture(monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(mo, "ask_yes_no", lambda p, default_no=True: asked.append(p) or True)
+    mo.manage_memory_optimization()
+    return asked, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("swap_lines, mem_available", [
+    (["/swap.img  file\t\t4194300\t\t4194300\t\t-2"], 2 * GIB),   # REFUSED: does not fit
+    (["/swap.img  file\t\t4194300\t\t0\t\t-2"], 6 * GIB),         # skipped: swap is empty
+    ([], 6 * GIB),                                                  # skipped: no swap
+])
+def test_question_and_result_say_swap_is_not_touched(tmp_path, monkeypatch, commands, capsys,
+                                                     swap_lines, mem_available):
+    write_proc(tmp_path, monkeypatch, 8 * GIB, mem_available, swap_lines)
+    asked, out = run_and_capture(monkeypatch, capsys)
+    assert any("Clear the page cache only? Swap will not be touched." in p for p in asked)
+    assert "Done. Swap was not changed." in out
+    assert swap_commands(commands) == []
+
+
+def test_cycle_keeps_its_question_and_plain_done(tmp_path, monkeypatch, commands, capsys):
+    write_proc(tmp_path, monkeypatch, 8 * GIB, 6 * GIB, ["/swap.img  file\t\t4194300\t\t1048576\t\t-2"])
+    asked, out = run_and_capture(monkeypatch, capsys)
+    assert not any("Swap will not be touched" in p for p in asked)
+    assert "Swap was not changed" not in out
+    assert "Done." in out
