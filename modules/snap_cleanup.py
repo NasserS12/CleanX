@@ -41,6 +41,7 @@ def clean_snap_old_versions() -> None:
         center_print(f"{GREEN}  [✓] No old Snap revisions found.{RESET}"); wait_for_enter(); return
     for name, rev in disabled: center_print(f"  {DIM}→{RESET}  {name:<28}  {DIM}[rev: {rev}]{RESET}")
     print()
+    center_print(f"{DIM}  The current versions stay. You will not be able to go back to these old versions with \"snap revert\".{RESET}")
 
     prompt = "Permanently remove these disabled revisions?" if not state.IS_DRY_RUN else "Simulate Snap revision removal?"
     if ask_yes_no(f"{YELLOW}  [?] {prompt}{RESET}"):

@@ -48,8 +48,7 @@ def test_empty_output():
     assert sc._parse_disabled_revisions("") == []
 
 
-def test_removes_exactly_the_disabled_revisions(monkeypatch):
-    runs = []
+def run_scrubber(monkeypatch, runs):
     monkeypatch.setattr(state, "HAS_SUDO_PERM", True)
     monkeypatch.setattr(state, "IS_DRY_RUN", False)
     monkeypatch.setattr(sc, "wait_for_enter", lambda: None)
@@ -57,8 +56,20 @@ def test_removes_exactly_the_disabled_revisions(monkeypatch):
     monkeypatch.setattr(sc, "_run", lambda cmd, use_sudo=False: runs.append(cmd) or True)
     monkeypatch.setattr(subprocess, "check_output", lambda *a, **k: SNAP_LIST)
     sc.clean_snap_old_versions()
+
+
+def test_removes_exactly_the_disabled_revisions(monkeypatch):
+    runs = []
+    run_scrubber(monkeypatch, runs)
     assert runs == [
         ["snap", "remove", "core22", "--revision=3150"],
         ["snap", "remove", "firefox", "--revision=9278"],
         ["snap", "remove", "my-tool", "--revision=x1"],
     ]
+
+
+def test_screen_says_current_versions_stay_and_revert_is_lost(monkeypatch, capsys):
+    run_scrubber(monkeypatch, [])
+    out = capsys.readouterr().out
+    assert "The current versions stay." in out
+    assert 'You will not be able to go back to these old versions with "snap revert".' in out
