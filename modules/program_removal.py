@@ -51,6 +51,8 @@ _CRITICAL_PACKAGES: set[str] = {
     "ifupdown", "iproute2", "openssh-server", "openssh-client",
     "gnome-shell", "ubuntu-minimal", "ubuntu-desktop",
     "ubuntu-desktop-minimal", "xorg", "xserver-xorg",
+    # Purging the snapd deb deletes every snap and /var/lib/snapd.
+    "snapd",
 }
 
 # Families where every member is critical: kernels and their modules
@@ -110,6 +112,18 @@ _PM_LABELS: dict[str, str] = {
 def _is_critical_package(name: str) -> bool:
     name = name.split(":")[0]  # libc6:i386 is as critical as libc6
     return name in _CRITICAL_PACKAGES or name.startswith(_CRITICAL_PREFIXES)
+
+
+# Snaps that other snaps are built on: snapd itself, the base snaps
+# (core, core18 ... core26, bare) and the content snaps that supply
+# GNOME, Mesa and the themes. Removing one breaks every snap using it.
+# Snap side only: an APT package such as gnome-calculator is not one.
+_CRITICAL_SNAPS: set[str] = {"snapd", "bare", "gtk-common-themes"}
+_CRITICAL_SNAP_PREFIXES: tuple[str, ...] = ("core", "gnome-", "mesa-")
+
+
+def _is_critical_snap(name: str) -> bool:
+    return name in _CRITICAL_SNAPS or name.startswith(_CRITICAL_SNAP_PREFIXES)
 
 
 def _simulate_apt_purge(pkg: str, autoremove: bool) -> tuple[list[str], list[str]] | None:
@@ -490,7 +504,7 @@ def remove_program_and_residuals() -> None:
         center_print(f"  {GREEN}[✓]{RESET}  Selected: {BOLD}{pkg}{RESET}")
         print()
 
-    if _is_critical_package(pkg):
+    if _is_critical_package(pkg) or (pm == "snap" and _is_critical_snap(pkg)):
         center_print(f"{RED}  [✗] BLOCKED: '{pkg}' is a critical system package.{RESET}")
         center_print(f"{RED}       Removing it could render your system unbootable.{RESET}")
         wait_for_enter()
