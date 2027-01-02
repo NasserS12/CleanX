@@ -444,6 +444,12 @@ def _search_packages(query: str) -> list[tuple[str, str]]:
     return sorted(unique, key=lambda x: (x[1].lower(), x[0]))
 
 
+def _snap_restore_hint(pkg: str) -> None:
+    """How to get a removed snap's data back from its snapshot."""
+    center_print(f"{DIM}      To get the data back: install the snap again, find the set ID with{RESET}")
+    center_print(f"{DIM}      snap saved {pkg}   then run   sudo snap restore <set-id> {pkg}{RESET}")
+
+
 def _pick_and_delete_residuals(residuals: list[dict]) -> None:
     """Ask which of the numbered leftovers to delete, show the chosen
     paths in full with their count and total, then confirm (No by
@@ -680,6 +686,14 @@ def remove_program_and_residuals() -> None:
                 center_print(f"      {DIM}+{RESET}  {p}")
         print()
 
+    if pm == "snap":
+        # No --purge: snapd saves its automatic snapshot of the snap's
+        # data on removal, unless automatic snapshots are turned off.
+        center_print(f"{CYAN}  [i] snapd saves a snapshot of '{pkg}' data when it is removed{RESET}")
+        center_print(f"{CYAN}      (kept for 31 days by default, unless automatic snapshots are off).{RESET}")
+        _snap_restore_hint(pkg)
+        print()
+
     if pm is not None:
         others = f" and the {extra} other package(s) listed above" if extra else ""
         if pm == "apt-rc":
@@ -700,7 +714,7 @@ def remove_program_and_residuals() -> None:
                 # autoremoved: only the leftover config files go.
                 ok = _run(["apt-get", "purge", "-y", pkg], use_sudo=True)
             elif pm == "snap":
-                ok = _run(["snap", "remove", "--purge", pkg], use_sudo=True)
+                ok = _run(["snap", "remove", pkg], use_sudo=True)
             elif pm == "flatpak":
                 ok = _run(["flatpak", "uninstall", "-y", pkg], use_sudo=True)
 
@@ -712,6 +726,8 @@ def remove_program_and_residuals() -> None:
             else:
                 msg = "removed successfully"
             center_print(f"  {status}  '{pkg}' {msg}.")
+            if ok and pm == "snap" and not state.IS_DRY_RUN:
+                _snap_restore_hint(pkg)
             print()
 
             if residuals and ok:

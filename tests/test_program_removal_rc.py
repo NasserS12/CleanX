@@ -102,7 +102,7 @@ def test_choice_keeps_the_package_manager_picked(system, monkeypatch):
     monkeypatch.setattr(pr, "ask_choice", lambda options: str(snap_index))
     answer_yes(monkeypatch)
     pr.remove_program_and_residuals()
-    assert ["snap", "remove", "--purge", "firefox"] in system["run"]
+    assert ["snap", "remove", "firefox"] in system["run"]  # no --purge since v1.2.1
     assert ["apt-get", "purge", "-y", "firefox"] not in system["run"]
 
 
