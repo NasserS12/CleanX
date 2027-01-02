@@ -25,7 +25,15 @@ system = rc.system  # reuse the fake package managers fixture
     "sudo-common",
     "initscripts-extra",
     "ubuntu-wallpapers",
-    "linux-headers-7.0.0-31-generic",   # headers of an old kernel
+    # Share a name with a critical package added in v1.2.1.
+    "polkitd-pkla",
+    "ca-certificates-java",
+    "flatpak-builder",
+    "lvm2-dbusd",
+    "gdm3-theme",
+    "lightdm-settings",
+    "kubuntu-wallpapers",
+    "linux-firmware",
 ])
 def test_prefix_lookalikes_are_not_critical(name):
     assert not pr._is_critical_package(name)
@@ -110,3 +118,47 @@ def test_simulation_still_blocks_when_critical_package_would_go(system, monkeypa
     rc.answer_yes(monkeypatch)
     pr.remove_program_and_residuals()
     assert system["run"] == []
+
+
+# v1.2.1: without these names, removing them was blocked only when the
+# APT simulation happened to take ubuntu-desktop-minimal along (gdm3,
+# ca-certificates), or not at all (polkitd).
+@pytest.mark.parametrize("name", [
+    # login screens
+    "gdm3", "lightdm", "sddm",
+    # graphical admin prompts
+    "polkitd", "policykit-1",
+    # HTTPS, apt over HTTPS
+    "ca-certificates",
+    # encrypted and LVM root filesystems
+    "cryptsetup", "cryptsetup-initramfs", "lvm2",
+    "flatpak",
+    # kernel metapackages
+    "linux-generic", "linux-generic-hwe-26.04", "linux-virtual", "linux-virtual-hwe-26.04",
+    "linux-lowlatency", "linux-lowlatency-hwe-26.04", "linux-oem-26.04",
+    "linux-aws", "linux-aws-edge", "linux-azure", "linux-azure-fde", "linux-gcp",
+    "linux-oracle", "linux-ibm", "linux-kvm", "linux-nvidia", "linux-nvidia-lowlatency",
+    "linux-realtime", "linux-raspi",
+    # kernel headers and signed kernels, any version or flavour
+    "linux-headers-7.0.0-31-generic", "linux-headers-generic",
+    "linux-signed-image-generic", "linux-signed-generic",
+    # desktop metapackages of the Ubuntu flavours
+    "kubuntu-desktop", "xubuntu-desktop", "xubuntu-desktop-minimal", "xubuntu-core",
+    "lubuntu-desktop", "lubuntu-desktop-minimal", "ubuntu-mate-desktop", "ubuntu-mate-core",
+    "ubuntu-budgie-desktop", "ubuntu-budgie-desktop-minimal", "ubuntustudio-desktop",
+    "ubuntustudio-desktop-core", "ubuntukylin-desktop", "ubuntu-unity-desktop",
+    "edubuntu-desktop", "edubuntu-desktop-minimal", "ubuntucinnamon-desktop",
+    "ubuntucinnamon-desktop-minimal",
+])
+def test_v1_2_1_system_packages_are_critical(name):
+    assert pr._is_critical_package(name)
+
+
+@pytest.mark.parametrize("name", ["gdm3", "polkitd", "ca-certificates", "linux-headers-generic"])
+def test_v1_2_1_packages_are_blocked_on_screen(system, monkeypatch, name):
+    monkeypatch.setattr(pr, "_search_packages", lambda q: [("apt", name)])
+    rc.type_in(monkeypatch, name)
+    asked = rc.answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == []
+    assert asked == []

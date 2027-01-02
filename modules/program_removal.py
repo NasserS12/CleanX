@@ -55,14 +55,35 @@ _CRITICAL_PACKAGES: set[str] = {
     "gnome-shell", "ubuntu-minimal", "ubuntu-desktop",
     "ubuntu-desktop-minimal", "xorg", "xserver-xorg",
     # Purging the snapd deb deletes every snap and /var/lib/snapd.
-    "snapd",
+    "snapd", "flatpak",
+    # Login screens, graphical admin prompts, HTTPS certificates.
+    "gdm3", "lightdm", "sddm", "polkitd", "policykit-1", "ca-certificates",
+    # Unlock an encrypted or LVM root filesystem at boot.
+    "cryptsetup", "cryptsetup-initramfs", "lvm2",
+    # Kernel metapackages: they pull in every new kernel. Their
+    # "-hwe-", "-edge" ... variants are in _CRITICAL_PREFIXES.
+    "linux-generic", "linux-virtual", "linux-lowlatency", "linux-aws",
+    "linux-azure", "linux-gcp", "linux-oracle", "linux-ibm", "linux-kvm",
+    "linux-nvidia", "linux-realtime", "linux-raspi",
+    # Desktop metapackages of the Ubuntu flavours.
+    "kubuntu-desktop", "xubuntu-desktop", "xubuntu-desktop-minimal", "xubuntu-core",
+    "lubuntu-desktop", "lubuntu-desktop-minimal", "ubuntu-mate-desktop", "ubuntu-mate-core",
+    "ubuntu-budgie-desktop", "ubuntu-budgie-desktop-minimal", "ubuntustudio-desktop",
+    "ubuntustudio-desktop-core", "ubuntukylin-desktop", "ubuntu-unity-desktop",
+    "edubuntu-desktop", "edubuntu-desktop-minimal", "ubuntucinnamon-desktop",
+    "ubuntucinnamon-desktop-minimal",
 }
 
-# Families where every member is critical: kernels and their modules
-# (any version or flavour), and the GRUB and shim bootloader packages.
+# Families where every member is critical: kernels, their modules,
+# headers and signed images (any version or flavour), the variants of
+# the kernel metapackages, and the GRUB and shim bootloader packages.
 # Each entry ends with "-" so it cannot match an unrelated name.
 _CRITICAL_PREFIXES: tuple[str, ...] = (
-    "linux-image-", "linux-modules-", "grub-", "shim-",
+    "linux-image-", "linux-modules-", "linux-headers-", "linux-signed-",
+    "linux-generic-", "linux-virtual-", "linux-lowlatency-", "linux-oem-",
+    "linux-hwe-", "linux-aws-", "linux-azure-", "linux-gcp-", "linux-oracle-",
+    "linux-ibm-", "linux-kvm-", "linux-nvidia-", "linux-realtime-", "linux-raspi-",
+    "grub-", "shim-",
 )
 
 # Extra folder names (relative to ~/.config, ~/.local/share, ~/.cache
