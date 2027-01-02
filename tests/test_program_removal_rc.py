@@ -118,7 +118,7 @@ def test_unknown_name_offers_residual_only_scan(system, monkeypatch):
     leftover.mkdir(parents=True)
     deleted = []
     monkeypatch.setattr(pr, "delete_path_content", lambda p, delete_root=False: deleted.append(p) or True)
-    type_in(monkeypatch, "vivaldi")
+    type_in(monkeypatch, "vivaldi", "all")  # then pick every leftover
     asked = answer_yes(monkeypatch)
     pr.remove_program_and_residuals()
     assert any("leftover files" in p for p in asked)
