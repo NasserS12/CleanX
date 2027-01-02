@@ -34,6 +34,9 @@ system = rc.system  # reuse the fake package managers fixture
     "lightdm-settings",
     "kubuntu-wallpapers",
     "linux-firmware",
+    # Headers of one kernel version: safe to remove. The running kernel's
+    # headers are still caught by the APT simulation (see below).
+    "linux-headers-7.0.0-31-generic", "linux-headers-7.0.0-31",
 ])
 def test_prefix_lookalikes_are_not_critical(name):
     assert not pr._is_critical_package(name)
@@ -139,9 +142,15 @@ def test_simulation_still_blocks_when_critical_package_would_go(system, monkeypa
     "linux-aws", "linux-aws-edge", "linux-azure", "linux-azure-fde", "linux-gcp",
     "linux-oracle", "linux-ibm", "linux-kvm", "linux-nvidia", "linux-nvidia-lowlatency",
     "linux-realtime", "linux-raspi",
-    # kernel headers and signed kernels, any version or flavour
-    "linux-headers-7.0.0-31-generic", "linux-headers-generic",
+    # headers metapackages (by exact name), signed kernels (any)
+    "linux-headers-generic", "linux-headers-virtual", "linux-headers-lowlatency",
+    "linux-headers-aws", "linux-headers-azure", "linux-headers-azure-fde",
+    "linux-headers-gcp", "linux-headers-gke", "linux-headers-ibm", "linux-headers-kvm",
+    "linux-headers-nvidia", "linux-headers-nvidia-bos", "linux-headers-oracle",
+    "linux-headers-raspi", "linux-headers-realtime", "linux-headers-vmware",
     "linux-signed-image-generic", "linux-signed-generic",
+    # server metapackages
+    "ubuntu-server", "ubuntu-server-minimal", "ubuntu-standard",
     # desktop metapackages of the Ubuntu flavours
     "kubuntu-desktop", "xubuntu-desktop", "xubuntu-desktop-minimal", "xubuntu-core",
     "lubuntu-desktop", "lubuntu-desktop-minimal", "ubuntu-mate-desktop", "ubuntu-mate-core",
@@ -175,3 +184,26 @@ def test_no_dependents_is_not_called_safe(system, monkeypatch, capsys):
     assert "No installed package depends on it" in out
     assert "Safe to remove" not in out
     assert out.index("No installed package depends on it") < out.index("Asking APT")
+
+
+def test_old_kernel_headers_reach_the_confirm_prompt(system, monkeypatch):
+    system["sim"]["linux-headers-7.0.0-31-generic"] = (
+        0, "Purg linux-headers-7.0.0-31-generic [1]\nPurg linux-headers-7.0.0-31 [1]\n")
+    monkeypatch.setattr(pr, "_search_packages", lambda q: [("apt", "linux-headers-7.0.0-31-generic")])
+    rc.type_in(monkeypatch, "linux-headers-7.0.0-31-generic")
+    rc.answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == [["apt-get", "purge", "--autoremove", "-y", "linux-headers-7.0.0-31-generic"]]
+
+
+@pytest.mark.parametrize("name", ["linux-headers-7.0.0-56-generic", "linux-headers-generic-hwe-26.04"])
+def test_headers_the_kernel_metapackage_needs_are_blocked_by_the_simulation(system, monkeypatch, name):
+    # Real `apt-get -s purge --autoremove` output on Ubuntu 26.04: purging
+    # the running kernel's headers, or the hwe headers metapackage, also
+    # takes linux-generic-hwe-26.04.
+    system["sim"][name] = (0, f"Purg linux-generic-hwe-26.04 [7.0.0-56.56]\nPurg {name} [7.0.0-56.56]\n")
+    monkeypatch.setattr(pr, "_search_packages", lambda q: [("apt", name)])
+    rc.type_in(monkeypatch, name)
+    rc.answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == []

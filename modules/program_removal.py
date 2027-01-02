@@ -65,6 +65,17 @@ _CRITICAL_PACKAGES: set[str] = {
     "linux-generic", "linux-virtual", "linux-lowlatency", "linux-aws",
     "linux-azure", "linux-gcp", "linux-oracle", "linux-ibm", "linux-kvm",
     "linux-nvidia", "linux-realtime", "linux-raspi",
+    # Headers metapackages, by exact name. Headers of one kernel version
+    # (linux-headers-7.0.0-31-generic) are safe to remove; those of the
+    # running kernel and the "-hwe-" variants are caught by the APT
+    # simulation, which would also take the kernel metapackage.
+    "linux-headers-generic", "linux-headers-virtual", "linux-headers-lowlatency",
+    "linux-headers-aws", "linux-headers-azure", "linux-headers-azure-fde",
+    "linux-headers-gcp", "linux-headers-gke", "linux-headers-ibm", "linux-headers-kvm",
+    "linux-headers-nvidia", "linux-headers-nvidia-bos", "linux-headers-oracle",
+    "linux-headers-raspi", "linux-headers-realtime", "linux-headers-vmware",
+    # Server metapackages.
+    "ubuntu-server", "ubuntu-server-minimal", "ubuntu-standard",
     # Desktop metapackages of the Ubuntu flavours.
     "kubuntu-desktop", "xubuntu-desktop", "xubuntu-desktop-minimal", "xubuntu-core",
     "lubuntu-desktop", "lubuntu-desktop-minimal", "ubuntu-mate-desktop", "ubuntu-mate-core",
@@ -74,12 +85,12 @@ _CRITICAL_PACKAGES: set[str] = {
     "ubuntucinnamon-desktop-minimal",
 }
 
-# Families where every member is critical: kernels, their modules,
-# headers and signed images (any version or flavour), the variants of
+# Families where every member is critical: kernels, their modules and
+# signed images (any version or flavour), the variants of
 # the kernel metapackages, and the GRUB and shim bootloader packages.
 # Each entry ends with "-" so it cannot match an unrelated name.
 _CRITICAL_PREFIXES: tuple[str, ...] = (
-    "linux-image-", "linux-modules-", "linux-headers-", "linux-signed-",
+    "linux-image-", "linux-modules-", "linux-signed-",
     "linux-generic-", "linux-virtual-", "linux-lowlatency-", "linux-oem-",
     "linux-hwe-", "linux-aws-", "linux-azure-", "linux-gcp-", "linux-oracle-",
     "linux-ibm-", "linux-kvm-", "linux-nvidia-", "linux-realtime-", "linux-raspi-",
@@ -139,15 +150,18 @@ def _is_critical_package(name: str) -> bool:
 
 
 # Snaps that other snaps are built on: snapd itself, the base snaps
-# (core, core18 ... core26, bare) and the content snaps that supply
-# GNOME, Mesa and the themes. Removing one breaks every snap using it.
+# (core, core18 ... core26: "core" and digits only, so corectrl is not
+# one; bare) and the content snaps that supply GNOME, Mesa and the
+# themes. Removing one breaks every snap using it.
 # Snap side only: an APT package such as gnome-calculator is not one.
 _CRITICAL_SNAPS: set[str] = {"snapd", "bare", "gtk-common-themes"}
-_CRITICAL_SNAP_PREFIXES: tuple[str, ...] = ("core", "gnome-", "mesa-")
+_CRITICAL_SNAP_PREFIXES: tuple[str, ...] = ("gnome-", "mesa-")
+_BASE_SNAP = re.compile(r"core\d*")
 
 
 def _is_critical_snap(name: str) -> bool:
-    return name in _CRITICAL_SNAPS or name.startswith(_CRITICAL_SNAP_PREFIXES)
+    return (name in _CRITICAL_SNAPS or name.startswith(_CRITICAL_SNAP_PREFIXES)
+            or _BASE_SNAP.fullmatch(name) is not None)
 
 
 def _simulate_apt_purge(pkg: str, autoremove: bool) -> tuple[list[str], list[str]] | None:

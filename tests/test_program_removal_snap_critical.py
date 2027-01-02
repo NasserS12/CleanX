@@ -31,7 +31,8 @@ def test_base_and_content_snaps_are_critical(name):
     assert pr._is_critical_snap(name)
 
 
-@pytest.mark.parametrize("name", ["firefox", "htop", "brave", "snap-store", "snapd-desktop-integration"])
+@pytest.mark.parametrize("name", ["firefox", "htop", "brave", "snap-store", "snapd-desktop-integration",
+                                  "corectrl", "core-keeper", "core22x", "coreutils"])
 def test_ordinary_snaps_are_not_critical(name):
     assert not pr._is_critical_snap(name)
 

@@ -27,15 +27,19 @@ unchanged.
   of `~/.config`.
 - Program Deep Removal blocks `snapd`: purging its deb deletes every snap
   and its data, and v1.2.0 called that removal "safe". On the snap side,
-  `snapd`, `bare`, `gtk-common-themes` and every snap whose name starts
-  with `core`, `gnome-` or `mesa-` are blocked.
+  `snapd`, `bare`, `gtk-common-themes`, the base snaps (`core`, `core18`,
+  `core20`, ...) and every snap whose name starts with `gnome-` or `mesa-`
+  are blocked.
 - More packages are critical and cannot be removed: the login screens
   (`gdm3`, `lightdm`, `sddm`), `polkitd` and `policykit-1`,
   `ca-certificates`, `cryptsetup`, `cryptsetup-initramfs`, `lvm2`,
   `flatpak`, the kernel metapackages (`linux-generic`, `linux-virtual`,
   `linux-lowlatency`, the cloud kernels, and their `-hwe-` and `-edge`
-  variants), and the desktop metapackages of the Ubuntu flavours. Every
-  `linux-headers-` and `linux-signed-` package is blocked too. Before,
+  variants), the headers metapackages (`linux-headers-generic`, ...), the
+  server metapackages (`ubuntu-server`, `ubuntu-server-minimal`,
+  `ubuntu-standard`) and the desktop metapackages of the Ubuntu flavours.
+  Every `linux-signed-` package is blocked too. The headers of an old
+  kernel can still be removed. Before,
   `gdm3` and `ca-certificates` were blocked only when their removal also
   took `ubuntu-desktop-minimal`, and `polkitd` was not blocked at all.
 
