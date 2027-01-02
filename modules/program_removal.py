@@ -12,6 +12,8 @@ from pathlib import Path
 from core import state
 from core.fs_utils import (
     _apt_env,
+    _is_protected_home_path,
+    _is_protected_path,
     _parse_simulated_installs,
     _parse_simulated_removals,
     _run,
@@ -24,6 +26,7 @@ from ui.colors import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW
 from ui.terminal import (
     _divider,
     ask_choice,
+    ask_selection,
     ask_yes_no,
     center_print,
     clear_screen,
@@ -51,13 +54,47 @@ _CRITICAL_PACKAGES: set[str] = {
     "ifupdown", "iproute2", "openssh-server", "openssh-client",
     "gnome-shell", "ubuntu-minimal", "ubuntu-desktop",
     "ubuntu-desktop-minimal", "xorg", "xserver-xorg",
+    # Purging the snapd deb deletes every snap and /var/lib/snapd.
+    "snapd", "flatpak",
+    # Login screens, graphical admin prompts, HTTPS certificates.
+    "gdm3", "lightdm", "sddm", "polkitd", "policykit-1", "ca-certificates",
+    # Unlock an encrypted or LVM root filesystem at boot.
+    "cryptsetup", "cryptsetup-initramfs", "lvm2",
+    # Kernel metapackages: they pull in every new kernel. Their
+    # "-hwe-", "-edge" ... variants are in _CRITICAL_PREFIXES.
+    "linux-generic", "linux-virtual", "linux-lowlatency", "linux-aws",
+    "linux-azure", "linux-gcp", "linux-oracle", "linux-ibm", "linux-kvm",
+    "linux-nvidia", "linux-realtime", "linux-raspi",
+    # Headers metapackages, by exact name. Headers of one kernel version
+    # (linux-headers-7.0.0-31-generic) are safe to remove; those of the
+    # running kernel and the "-hwe-" variants are caught by the APT
+    # simulation, which would also take the kernel metapackage.
+    "linux-headers-generic", "linux-headers-virtual", "linux-headers-lowlatency",
+    "linux-headers-aws", "linux-headers-azure", "linux-headers-azure-fde",
+    "linux-headers-gcp", "linux-headers-gke", "linux-headers-ibm", "linux-headers-kvm",
+    "linux-headers-nvidia", "linux-headers-nvidia-bos", "linux-headers-oracle",
+    "linux-headers-raspi", "linux-headers-realtime", "linux-headers-vmware",
+    # Server metapackages.
+    "ubuntu-server", "ubuntu-server-minimal", "ubuntu-standard",
+    # Desktop metapackages of the Ubuntu flavours.
+    "kubuntu-desktop", "xubuntu-desktop", "xubuntu-desktop-minimal", "xubuntu-core",
+    "lubuntu-desktop", "lubuntu-desktop-minimal", "ubuntu-mate-desktop", "ubuntu-mate-core",
+    "ubuntu-budgie-desktop", "ubuntu-budgie-desktop-minimal", "ubuntustudio-desktop",
+    "ubuntustudio-desktop-core", "ubuntukylin-desktop", "ubuntu-unity-desktop",
+    "edubuntu-desktop", "edubuntu-desktop-minimal", "ubuntucinnamon-desktop",
+    "ubuntucinnamon-desktop-minimal",
 }
 
-# Families where every member is critical: kernels and their modules
-# (any version or flavour), and the GRUB and shim bootloader packages.
+# Families where every member is critical: kernels, their modules and
+# signed images (any version or flavour), the variants of
+# the kernel metapackages, and the GRUB and shim bootloader packages.
 # Each entry ends with "-" so it cannot match an unrelated name.
 _CRITICAL_PREFIXES: tuple[str, ...] = (
-    "linux-image-", "linux-modules-", "grub-", "shim-",
+    "linux-image-", "linux-modules-", "linux-signed-",
+    "linux-generic-", "linux-virtual-", "linux-lowlatency-", "linux-oem-",
+    "linux-hwe-", "linux-aws-", "linux-azure-", "linux-gcp-", "linux-oracle-",
+    "linux-ibm-", "linux-kvm-", "linux-nvidia-", "linux-realtime-", "linux-raspi-",
+    "grub-", "shim-",
 )
 
 # Extra folder names (relative to ~/.config, ~/.local/share, ~/.cache
@@ -110,6 +147,21 @@ _PM_LABELS: dict[str, str] = {
 def _is_critical_package(name: str) -> bool:
     name = name.split(":")[0]  # libc6:i386 is as critical as libc6
     return name in _CRITICAL_PACKAGES or name.startswith(_CRITICAL_PREFIXES)
+
+
+# Snaps that other snaps are built on: snapd itself, the base snaps
+# (core, core18 ... core26: "core" and digits only, so corectrl is not
+# one; bare) and the content snaps that supply GNOME, Mesa and the
+# themes. Removing one breaks every snap using it.
+# Snap side only: an APT package such as gnome-calculator is not one.
+_CRITICAL_SNAPS: set[str] = {"snapd", "bare", "gtk-common-themes"}
+_CRITICAL_SNAP_PREFIXES: tuple[str, ...] = ("gnome-", "mesa-")
+_BASE_SNAP = re.compile(r"core\d*")
+
+
+def _is_critical_snap(name: str) -> bool:
+    return (name in _CRITICAL_SNAPS or name.startswith(_CRITICAL_SNAP_PREFIXES)
+            or _BASE_SNAP.fullmatch(name) is not None)
 
 
 def _simulate_apt_purge(pkg: str, autoremove: bool) -> tuple[list[str], list[str]] | None:
@@ -254,13 +306,19 @@ def _owned_by_other_copy(path: Path, pkg: str, pm: str | None,
     return None
 
 
+_PROTECTED_REASON = "protected, never deleted"
+
+
 def _collect_residuals(pkg: str, pm: str | None = None,
                        installed: dict[str, set[str]] | None = None,
                        kept: list[tuple[Path, str]] | None = None) -> list[dict]:
     """
     Builds a list of residual paths associated with `pkg`.
-    Checks standard XDG dirs, Snap user data, known aliases, and
-    performs a glob search in ~/.config / ~/.local/share for partial matches.
+    Checks standard XDG dirs, Snap user data and known aliases. A folder
+    matches only by its whole name, case ignored (~/.config/VLC for
+    "vlc"), never by a longer name that contains it (claude-code is not
+    code). Protected folders (~/.config itself, ~/.ssh, ...) are never
+    offered; they are added to `kept`.
 
     For Flatpak: pkg is the full App ID (e.g. com.mitchellh.micro).
     The primary sandbox data lives at ~/.var/app/<AppID>/ and contains
@@ -310,25 +368,22 @@ def _collect_residuals(pkg: str, pm: str | None = None,
 
     raw_candidates.append((home / "snap" / pkg, f"Snap user data (~/snap/{pkg})"))
 
-    glob_term = short_name.lower()
-    # Whole name only: "micro" must not match "microsoft", and a
-    # channel or fork must not match its sibling ("google-chrome" vs
-    # "google-chrome-beta", "code" vs "code - oss").
-    glob_re = re.compile(r'\b' + re.escape(glob_term) + r'(?!\w|\s*-)')
-    for search_base, label_prefix, short_base in [
-        (home / ".config",      "User config (glob)", "~/.config"),
-        (home / ".local/share", "User data (glob)",   "~/.local/share"),
-        (home / ".cache",       "User cache (glob)",  "~/.cache"),
+    # The same names with any case: ~/.config/VLC, ~/.Vlc, ~/.VLCrc.
+    wanted = {n.lower() for n in search_names if "/" not in n}
+    for base, label_prefix, short_base, forms in [
+        (home / ".config",      "User config",     "~/.config",      lambda n: {n}),
+        (home / ".local/share", "User data",       "~/.local/share", lambda n: {n}),
+        (home / ".cache",       "User cache",      "~/.cache",       lambda n: {n}),
+        (home,                  "Hidden home dir", "~",              lambda n: {f".{n}", f".{n}rc"}),
     ]:
+        names = set().union(*(forms(n) for n in wanted)) if wanted else set()
         try:
-            if search_base.is_dir():
-                for child in search_base.iterdir():
-                    if glob_re.search(child.name.lower()):
-                        already = any(p == child for p, _ in raw_candidates)
-                        if not already:
-                            raw_candidates.append((child, f"{label_prefix} ({short_base}/{child.name})"))
-        except PermissionError:
-            pass
+            children = list(base.iterdir()) if base.is_dir() else []
+        except OSError:
+            children = []
+        for child in children:
+            if child.name.lower() in names and not any(p == child for p, _ in raw_candidates):
+                raw_candidates.append((child, f"{label_prefix} ({short_base}/{child.name})"))
 
     seen: set[Path] = set()
     residuals: list[dict] = []
@@ -341,6 +396,10 @@ def _collect_residuals(pkg: str, pm: str | None = None,
             continue
         seen.add(resolved)
         if not path.exists():
+            continue
+        if _is_protected_home_path(path) or (not path.is_symlink() and _is_protected_path(path)):
+            if kept is not None:
+                kept.append((path, _PROTECTED_REASON))
             continue
         reason = _owned_by_other_copy(path, pkg, pm, installed, home)
         if reason:
@@ -420,6 +479,54 @@ def _search_packages(query: str) -> list[tuple[str, str]]:
     return sorted(unique, key=lambda x: (x[1].lower(), x[0]))
 
 
+def _snap_restore_hint(pkg: str) -> None:
+    """How to get a removed snap's data back from its snapshot."""
+    center_print(f"{DIM}      To get the data back: install the snap again, find the set ID with{RESET}")
+    center_print(f"{DIM}      snap saved {pkg}   then run   sudo snap restore <set-id> {pkg}{RESET}")
+
+
+def _pick_and_delete_residuals(residuals: list[dict]) -> None:
+    """Ask which of the numbered leftovers to delete, show the chosen
+    paths in full with their count and total, then confirm (No by
+    default). Each one goes through delete_path_content()."""
+    verb = "Delete" if not state.IS_DRY_RUN else "Simulate deleting"
+    picked = ask_selection(f"{YELLOW}  [?] {verb} which of the {len(residuals)} leftovers above?{RESET}", len(residuals))
+    chosen = [residuals[i] for i in picked]
+    if not chosen:
+        print()
+        center_print(f"{YELLOW}  [-] Residual files preserved.{RESET}")
+        return
+    total = sum(r["size_bytes"] for r in chosen)
+    print()
+    center_print(f"{YELLOW}  [!] {len(chosen)} chosen, {format_size(total)} in total:{RESET}")
+    for r in chosen:
+        center_print(f"      {DIM}→{RESET}  {r['path']}  {YELLOW}{r['size_fmt']}{RESET}")
+    n = "this 1 item" if len(chosen) == 1 else f"these {len(chosen)} items"
+    if state.IS_DRY_RUN:
+        question = f"Simulate deleting {n}?"
+    else:
+        question = f"Delete {n} for good?"
+    if not ask_yes_no(f"{RED}  [?] {question}{RESET}", default_no=True):
+        print()
+        center_print(f"{YELLOW}  [-] Residual files preserved.{RESET}")
+        return
+    print()
+    center_print(f"{CYAN}  [*] {'Purging' if not state.IS_DRY_RUN else 'Simulating purge of'} residual files...{RESET}\n")
+    all_ok = True
+    for r in chosen:
+        ok = delete_path_content(r["path"], delete_root=True)
+        all_ok &= ok
+        status = f"{GREEN}✓" if ok else f"{RED}✗"
+        center_print(f"    [{status}{RESET}]  {r['label']}")
+    print()
+    if state.IS_DRY_RUN:
+        center_print(f"{GREEN}  [✓] Dry run complete. No residuals were removed.{RESET}")
+    elif all_ok:
+        center_print(f"{GREEN}  [✓] Residuals purged.{RESET}")
+    else:
+        center_print(f"{RED}  [✗] Some residuals could not be deleted (marked ✗ above).{RESET}")
+
+
 def remove_program_and_residuals() -> None:
     """
     Interactive deep-removal tool.
@@ -490,7 +597,7 @@ def remove_program_and_residuals() -> None:
         center_print(f"  {GREEN}[✓]{RESET}  Selected: {BOLD}{pkg}{RESET}")
         print()
 
-    if _is_critical_package(pkg):
+    if _is_critical_package(pkg) or (pm == "snap" and _is_critical_snap(pkg)):
         center_print(f"{RED}  [✗] BLOCKED: '{pkg}' is a critical system package.{RESET}")
         center_print(f"{RED}       Removing it could render your system unbootable.{RESET}")
         wait_for_enter()
@@ -531,7 +638,8 @@ def remove_program_and_residuals() -> None:
                 wait_for_enter()
                 return
         else:
-            center_print(f"  {GREEN}[✓]{RESET}  No reverse dependencies found. Safe to remove.")
+            # Not "safe": the APT simulation below decides what would go.
+            center_print(f"  {GREEN}[✓]{RESET}  No installed package depends on it.")
         print()
 
     center_print(f"{CYAN}  [*] Scanning for residual files and directories...{RESET}")
@@ -543,10 +651,17 @@ def remove_program_and_residuals() -> None:
         center_print(f"{YELLOW}  [!] Could not check installed {_PM_PLURALS[failed_pm]} ({_PM_QUERY_NAMES[failed_pm]} failed).{RESET}")
         center_print(f"{YELLOW}      Folders that could belong to them are kept.{RESET}")
     residuals = _collect_residuals(pkg.split(":")[0], pm=pm, installed=installed, kept=kept)
-    if kept:
-        center_print(f"{CYAN}  [i] Kept {len(kept)} folder(s) that another installed copy still uses:{RESET}")
-        home = get_user_home()
-        for path, reason in kept:
+    protected = [(p, why) for p, why in kept if why == _PROTECTED_REASON]
+    in_use = [(p, why) for p, why in kept if why != _PROTECTED_REASON]
+    home = get_user_home()
+    for group, heading in (
+        (in_use, f"Kept {len(in_use)} folder(s) that another installed copy still uses:"),
+        (protected, f"Not offered: {len(protected)} protected folder(s), never deleted:"),
+    ):
+        if not group:
+            continue
+        center_print(f"{CYAN}  [i] {heading}{RESET}")
+        for path, reason in group:
             shown = f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
             center_print(f"      {DIM}{shown}  ({reason}){RESET}")
         print()
@@ -554,8 +669,8 @@ def remove_program_and_residuals() -> None:
     if residuals:
         center_print(f"{YELLOW}  [!] Residual footprint found:{RESET}\n")
         total_res = 0
-        for r in residuals:
-            center_print(f"  {DIM}→{RESET}  {r['label']:<45}  {YELLOW}{r['size_fmt']}{RESET}")
+        for i, r in enumerate(residuals, 1):
+            center_print(f"  {GREEN}[{i}]{RESET}  {r['label']:<45}  {YELLOW}{r['size_fmt']}{RESET}")
             total_res += r["size_bytes"]
         print()
         _divider()
@@ -607,6 +722,14 @@ def remove_program_and_residuals() -> None:
                 center_print(f"      {DIM}+{RESET}  {p}")
         print()
 
+    if pm == "snap":
+        # No --purge: snapd saves its automatic snapshot of the snap's
+        # data on removal, unless automatic snapshots are turned off.
+        center_print(f"{CYAN}  [i] snapd saves a snapshot of '{pkg}' data when it is removed{RESET}")
+        center_print(f"{CYAN}      (kept for 31 days by default, unless automatic snapshots are off).{RESET}")
+        _snap_restore_hint(pkg)
+        print()
+
     if pm is not None:
         others = f" and the {extra} other package(s) listed above" if extra else ""
         if pm == "apt-rc":
@@ -627,7 +750,7 @@ def remove_program_and_residuals() -> None:
                 # autoremoved: only the leftover config files go.
                 ok = _run(["apt-get", "purge", "-y", pkg], use_sudo=True)
             elif pm == "snap":
-                ok = _run(["snap", "remove", "--purge", pkg], use_sudo=True)
+                ok = _run(["snap", "remove", pkg], use_sudo=True)
             elif pm == "flatpak":
                 ok = _run(["flatpak", "uninstall", "-y", pkg], use_sudo=True)
 
@@ -639,22 +762,12 @@ def remove_program_and_residuals() -> None:
             else:
                 msg = "removed successfully"
             center_print(f"  {status}  '{pkg}' {msg}.")
+            if ok and pm == "snap" and not state.IS_DRY_RUN:
+                _snap_restore_hint(pkg)
             print()
 
             if residuals and ok:
-                prompt_r = "Delete all residual files listed above?" if not state.IS_DRY_RUN else "Simulate residual deletion?"
-                if ask_yes_no(f"{YELLOW}  [?] {prompt_r}{RESET}"):
-                    print()
-                    center_print(f"{CYAN}  [*] {'Purging' if not state.IS_DRY_RUN else 'Simulating purge of'} residual files...{RESET}\n")
-                    for r in residuals:
-                        ok = delete_path_content(r["path"], delete_root=True)
-                        status = f"{GREEN}✓" if ok else f"{RED}✗"
-                        center_print(f"    [{status}{RESET}]  {r['label']}")
-                    print()
-                    msg = "Residuals purged." if not state.IS_DRY_RUN else "Dry run complete. No residuals were removed."
-                    center_print(f"{GREEN}  [✓] {msg}{RESET}")
-                else:
-                    print()
+                _pick_and_delete_residuals(residuals)
         else:
             print()
             center_print(f"{YELLOW}  [-] Package removal skipped.{RESET}")
@@ -662,19 +775,6 @@ def remove_program_and_residuals() -> None:
             center_print(f"{YELLOW}  [-] Residual files preserved.{RESET}")
 
     elif residuals:
-        prompt_r = "Delete all residual files listed above?" if not state.IS_DRY_RUN else "Simulate residual deletion?"
-        if ask_yes_no(f"{YELLOW}  [?] {prompt_r}{RESET}"):
-            print()
-            center_print(f"{CYAN}  [*] {'Purging' if not state.IS_DRY_RUN else 'Simulating purge of'} residual files...{RESET}\n")
-            for r in residuals:
-                ok = delete_path_content(r["path"], delete_root=True)
-                status = f"{GREEN}✓" if ok else f"{RED}✗"
-                center_print(f"    [{status}{RESET}]  {r['label']}")
-            print()
-            msg = "Residuals purged." if not state.IS_DRY_RUN else "Dry run complete. No residuals were removed."
-            center_print(f"{GREEN}  [✓] {msg}{RESET}")
-        else:
-            print()
-            center_print(f"{YELLOW}  [-] Residual files preserved.{RESET}")
+        _pick_and_delete_residuals(residuals)
 
     wait_for_enter()
