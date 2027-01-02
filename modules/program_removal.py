@@ -624,7 +624,8 @@ def remove_program_and_residuals() -> None:
                 wait_for_enter()
                 return
         else:
-            center_print(f"  {GREEN}[✓]{RESET}  No reverse dependencies found. Safe to remove.")
+            # Not "safe": the APT simulation below decides what would go.
+            center_print(f"  {GREEN}[✓]{RESET}  No installed package depends on it.")
         print()
 
     center_print(f"{CYAN}  [*] Scanning for residual files and directories...{RESET}")

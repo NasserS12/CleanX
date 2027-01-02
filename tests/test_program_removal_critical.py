@@ -162,3 +162,16 @@ def test_v1_2_1_packages_are_blocked_on_screen(system, monkeypatch, name):
     pr.remove_program_and_residuals()
     assert system["run"] == []
     assert asked == []
+
+
+def test_no_dependents_is_not_called_safe(system, monkeypatch, capsys):
+    # Nothing depends on it, but only the APT simulation can say what
+    # the removal takes along; the screen must not call it safe first.
+    with_rdepends(monkeypatch, "vlc\nReverse Depends:\n")
+    rc.type_in(monkeypatch, "vlc")
+    rc.answer_yes(monkeypatch, answer=False)
+    pr.remove_program_and_residuals()
+    out = capsys.readouterr().out
+    assert "No installed package depends on it" in out
+    assert "Safe to remove" not in out
+    assert out.index("No installed package depends on it") < out.index("Asking APT")
