@@ -59,6 +59,55 @@ def _is_protected_path(path: Path) -> bool:
         for prefix in _PROTECTED_PREFIXES
     )
 
+# Inside the user's home folder. These folders hold the settings, data
+# and caches of every program: what is inside them may be deleted, the
+# folder itself never.
+_HOME_TOP_FOLDERS: tuple[str, ...] = (
+    ".config", ".local", ".local/share", ".cache", "snap", ".var",
+)
+
+# Keys, passwords and credentials: neither the folder nor anything in
+# it is ever deleted.
+_HOME_SECRET_FOLDERS: tuple[str, ...] = (
+    ".ssh", ".gnupg", ".pki", ".password-store", ".local/share/keyrings",
+    ".aws", ".kube", ".docker",
+)
+
+
+def _is_protected_home_path(path: Path) -> bool:
+    """True if `path` is one of _HOME_TOP_FOLDERS, or a secret folder or
+    anything in it. Unlike _is_protected_path() this also applies to
+    symlinks: a link named ~/.ssh is checked by its own place (its
+    parent folders resolved), a real file by that and by where it really
+    is, so a link in ~/.cache cannot be used as a way into ~/.ssh."""
+    home = get_user_home()
+    try:
+        forms = {path.parent.resolve() / path.name}
+    except Exception:
+        forms = {path}
+    if not path.is_symlink():
+        try:
+            forms.add(path.resolve())
+        except Exception:
+            pass
+
+    def places(rel: str) -> set[Path]:
+        p = home / rel
+        try:
+            return {p, p.resolve()}
+        except Exception:
+            return {p}
+
+    for rel in _HOME_TOP_FOLDERS:
+        if forms & places(rel):
+            return True
+    for rel in _HOME_SECRET_FOLDERS:
+        for secret in places(rel):
+            if any(f == secret or f.is_relative_to(secret) for f in forms):
+                return True
+    return False
+
+
 def _apt_env() -> dict:
     """Copy of the current environment with the locale forced to C.
 
@@ -202,7 +251,7 @@ def _perform_single_delete(path: Path, sudo: bool) -> bool:
     claiming they'd be deleted.
     """
     is_link = path.is_symlink()
-    if not is_link and _is_protected_path(path):
+    if _is_protected_home_path(path) or (not is_link and _is_protected_path(path)):
         center_print(f"    {RED}[BLOCKED] Refusing to delete protected path: {path}{RESET}")
         return False
 

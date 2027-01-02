@@ -41,11 +41,15 @@ def test_flatpak(monkeypatch, tmp_path):
     found_paths = [r["path"] for r in residuals]
     assert app_folder in found_paths
 
-def test_glob(monkeypatch,tmp_path):
+def test_only_the_whole_name_matches(monkeypatch,tmp_path):
+    # v1.2.1: the partial search is gone. "bar" used to offer foo-bar.
     monkeypatch.setattr("modules.program_removal.get_user_home", lambda: tmp_path)
 
-    matching_folder = tmp_path / ".config" / "foo-bar"
-    matching_folder.mkdir(parents=True)
+    own_folder = tmp_path / ".config" / "Bar"
+    own_folder.mkdir(parents=True)
+
+    longer_name = tmp_path / ".config" / "foo-bar"
+    longer_name.mkdir(parents=True)
 
     another_folder = tmp_path / ".config" / "barstool"
     another_folder.mkdir(parents=True)
@@ -53,7 +57,8 @@ def test_glob(monkeypatch,tmp_path):
     residuals = _collect_residuals("bar")
     found_paths = [r["path"] for r in residuals]
 
-    assert matching_folder in found_paths
+    assert own_folder in found_paths
+    assert longer_name not in found_paths
     assert another_folder not in found_paths
 
 def test_no_duplicate_when_found_twice(monkeypatch, tmp_path):

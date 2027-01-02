@@ -25,7 +25,18 @@ system = rc.system  # reuse the fake package managers fixture
     "sudo-common",
     "initscripts-extra",
     "ubuntu-wallpapers",
-    "linux-headers-7.0.0-31-generic",   # headers of an old kernel
+    # Share a name with a critical package added in v1.2.1.
+    "polkitd-pkla",
+    "ca-certificates-java",
+    "flatpak-builder",
+    "lvm2-dbusd",
+    "gdm3-theme",
+    "lightdm-settings",
+    "kubuntu-wallpapers",
+    "linux-firmware",
+    # Headers of one kernel version: safe to remove. The running kernel's
+    # headers are still caught by the APT simulation (see below).
+    "linux-headers-7.0.0-31-generic", "linux-headers-7.0.0-31",
 ])
 def test_prefix_lookalikes_are_not_critical(name):
     assert not pr._is_critical_package(name)
@@ -107,6 +118,92 @@ def test_simulation_still_blocks_when_critical_package_would_go(system, monkeypa
     with_rdepends(monkeypatch, "vlc\nReverse Depends:\n  ubuntu-desktop-minimal\n")
     system["sim"]["vlc"] = (0, "Purg vlc [1]\nPurg ubuntu-desktop-minimal [1]\n")
     rc.type_in(monkeypatch, "vlc")
+    rc.answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == []
+
+
+# v1.2.1: without these names, removing them was blocked only when the
+# APT simulation happened to take ubuntu-desktop-minimal along (gdm3,
+# ca-certificates), or not at all (polkitd).
+@pytest.mark.parametrize("name", [
+    # login screens
+    "gdm3", "lightdm", "sddm",
+    # graphical admin prompts
+    "polkitd", "policykit-1",
+    # HTTPS, apt over HTTPS
+    "ca-certificates",
+    # encrypted and LVM root filesystems
+    "cryptsetup", "cryptsetup-initramfs", "lvm2",
+    "flatpak",
+    # kernel metapackages
+    "linux-generic", "linux-generic-hwe-26.04", "linux-virtual", "linux-virtual-hwe-26.04",
+    "linux-lowlatency", "linux-lowlatency-hwe-26.04", "linux-oem-26.04",
+    "linux-aws", "linux-aws-edge", "linux-azure", "linux-azure-fde", "linux-gcp",
+    "linux-oracle", "linux-ibm", "linux-kvm", "linux-nvidia", "linux-nvidia-lowlatency",
+    "linux-realtime", "linux-raspi",
+    # headers metapackages (by exact name), signed kernels (any)
+    "linux-headers-generic", "linux-headers-virtual", "linux-headers-lowlatency",
+    "linux-headers-aws", "linux-headers-azure", "linux-headers-azure-fde",
+    "linux-headers-gcp", "linux-headers-gke", "linux-headers-ibm", "linux-headers-kvm",
+    "linux-headers-nvidia", "linux-headers-nvidia-bos", "linux-headers-oracle",
+    "linux-headers-raspi", "linux-headers-realtime", "linux-headers-vmware",
+    "linux-signed-image-generic", "linux-signed-generic",
+    # server metapackages
+    "ubuntu-server", "ubuntu-server-minimal", "ubuntu-standard",
+    # desktop metapackages of the Ubuntu flavours
+    "kubuntu-desktop", "xubuntu-desktop", "xubuntu-desktop-minimal", "xubuntu-core",
+    "lubuntu-desktop", "lubuntu-desktop-minimal", "ubuntu-mate-desktop", "ubuntu-mate-core",
+    "ubuntu-budgie-desktop", "ubuntu-budgie-desktop-minimal", "ubuntustudio-desktop",
+    "ubuntustudio-desktop-core", "ubuntukylin-desktop", "ubuntu-unity-desktop",
+    "edubuntu-desktop", "edubuntu-desktop-minimal", "ubuntucinnamon-desktop",
+    "ubuntucinnamon-desktop-minimal",
+])
+def test_v1_2_1_system_packages_are_critical(name):
+    assert pr._is_critical_package(name)
+
+
+@pytest.mark.parametrize("name", ["gdm3", "polkitd", "ca-certificates", "linux-headers-generic"])
+def test_v1_2_1_packages_are_blocked_on_screen(system, monkeypatch, name):
+    monkeypatch.setattr(pr, "_search_packages", lambda q: [("apt", name)])
+    rc.type_in(monkeypatch, name)
+    asked = rc.answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == []
+    assert asked == []
+
+
+def test_no_dependents_is_not_called_safe(system, monkeypatch, capsys):
+    # Nothing depends on it, but only the APT simulation can say what
+    # the removal takes along; the screen must not call it safe first.
+    with_rdepends(monkeypatch, "vlc\nReverse Depends:\n")
+    rc.type_in(monkeypatch, "vlc")
+    rc.answer_yes(monkeypatch, answer=False)
+    pr.remove_program_and_residuals()
+    out = capsys.readouterr().out
+    assert "No installed package depends on it" in out
+    assert "Safe to remove" not in out
+    assert out.index("No installed package depends on it") < out.index("Asking APT")
+
+
+def test_old_kernel_headers_reach_the_confirm_prompt(system, monkeypatch):
+    system["sim"]["linux-headers-7.0.0-31-generic"] = (
+        0, "Purg linux-headers-7.0.0-31-generic [1]\nPurg linux-headers-7.0.0-31 [1]\n")
+    monkeypatch.setattr(pr, "_search_packages", lambda q: [("apt", "linux-headers-7.0.0-31-generic")])
+    rc.type_in(monkeypatch, "linux-headers-7.0.0-31-generic")
+    rc.answer_yes(monkeypatch)
+    pr.remove_program_and_residuals()
+    assert system["run"] == [["apt-get", "purge", "--autoremove", "-y", "linux-headers-7.0.0-31-generic"]]
+
+
+@pytest.mark.parametrize("name", ["linux-headers-7.0.0-56-generic", "linux-headers-generic-hwe-26.04"])
+def test_headers_the_kernel_metapackage_needs_are_blocked_by_the_simulation(system, monkeypatch, name):
+    # Real `apt-get -s purge --autoremove` output on Ubuntu 26.04: purging
+    # the running kernel's headers, or the hwe headers metapackage, also
+    # takes linux-generic-hwe-26.04.
+    system["sim"][name] = (0, f"Purg linux-generic-hwe-26.04 [7.0.0-56.56]\nPurg {name} [7.0.0-56.56]\n")
+    monkeypatch.setattr(pr, "_search_packages", lambda q: [("apt", name)])
+    rc.type_in(monkeypatch, name)
     rc.answer_yes(monkeypatch)
     pr.remove_program_and_residuals()
     assert system["run"] == []

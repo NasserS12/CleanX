@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2027-01-02
+
+Hotfix for Program Deep Removal (menu option 7). A review of v1.2.0 found
+that it could delete folders that hold keys and settings, and purge
+packages the system needs. Upgrade is recommended. Menu numbers are
+unchanged.
+
+### Security
+- No feature can delete the folders that hold every program's settings and
+  caches (`~/.config`, `~/.local`, `~/.local/share`, `~/.cache`, `~/snap`,
+  `~/.var`) themselves; what is inside them can still be cleaned. The
+  folders that hold keys and credentials (`~/.ssh`, `~/.gnupg`, `~/.pki`,
+  `~/.password-store`, `~/.local/share/keyrings`, `~/.aws`, `~/.kube`,
+  `~/.docker`) and everything in them are never deleted. This holds for
+  symlinks and for paths reached through a symlink. A blocked attempt
+  prints `[BLOCKED]`, in Dry Run too. In v1.2.0, removing the APT package
+  `gnupg` offered `~/.gnupg`, and a leftover scan for "config" offered all
+  of `~/.config`.
+- Program Deep Removal blocks `snapd`: purging its deb deletes every snap
+  and its data, and v1.2.0 called that removal "safe". On the snap side,
+  `snapd`, `bare`, `gtk-common-themes`, the base snaps (`core`, `core18`,
+  `core20`, ...) and every snap whose name starts with `gnome-` or `mesa-`
+  are blocked.
+- More packages are critical and cannot be removed: the login screens
+  (`gdm3`, `lightdm`, `sddm`), `polkitd` and `policykit-1`,
+  `ca-certificates`, `cryptsetup`, `cryptsetup-initramfs`, `lvm2`,
+  `flatpak`, the kernel metapackages (`linux-generic`, `linux-virtual`,
+  `linux-lowlatency`, the cloud kernels, and their `-hwe-` and `-edge`
+  variants), the headers metapackages (`linux-headers-generic`, ...), the
+  server metapackages (`ubuntu-server`, `ubuntu-server-minimal`,
+  `ubuntu-standard`) and the desktop metapackages of the Ubuntu flavours.
+  Every `linux-signed-` package is blocked too. The headers of an old
+  kernel can still be removed. Before,
+  `gdm3` and `ca-certificates` were blocked only when their removal also
+  took `ubuntu-desktop-minimal`, and `polkitd` was not blocked at all.
+
+### Changed
+- Program Deep Removal matches leftover folders by their whole name, case
+  ignored, or by the alias list. It no longer offers folders whose name
+  only contains the program's name: removing `code` offered
+  `~/.config/claude-code`, and `chromium` offered `ungoogled-chromium`.
+  Protected folders are shown as "protected, never deleted" instead.
+- Leftovers are no longer deleted all at once with one Yes. They are
+  numbered, you pick which ones go (e.g. `1 3`, `2-4`, `all`; Enter =
+  none), the chosen paths are shown in full with their count and total,
+  and a last question, which defaults to No, asks whether to delete them
+  for good.
+- Snaps are removed with `snap remove` instead of `snap remove --purge`,
+  so snapd keeps its automatic snapshot of the snap's data. The screen
+  says how to get it back (`snap saved <name>`, then
+  `sudo snap restore <set-id> <name>`).
+- When no installed package depends on the one being removed, the screen
+  says so instead of "Safe to remove"; the APT simulation decides what is
+  safe.
+
 ## [1.2.0] - 2026-12-30
 
 Safety and correctness fixes. Menu numbers are unchanged. Tested on a real
@@ -170,7 +225,8 @@ No change to what CleanX deletes or which commands it runs.
 - RAM & Swap Reset.
 - Dry Run mode that simulates every operation.
 
-[Unreleased]: https://github.com/NasserS12/CleanX/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/NasserS12/CleanX/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/NasserS12/CleanX/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/NasserS12/CleanX/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/NasserS12/CleanX/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/NasserS12/CleanX/compare/v1.0.0...v1.1.0

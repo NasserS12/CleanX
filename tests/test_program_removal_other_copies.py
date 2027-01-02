@@ -91,7 +91,7 @@ def test_full_flow_does_not_delete_the_snap_profile(system, monkeypatch, capsys)
     monkeypatch.setattr(pr, "delete_path_content", lambda p, delete_root=False: deleted.append(p) or True)
     monkeypatch.setattr(pr, "_search_packages", lambda q: [("apt", "firefox"), ("snap", "firefox")])
     monkeypatch.setattr(pr, "ask_choice", lambda options: "1")
-    rc.type_in(monkeypatch, "firefox")
+    rc.type_in(monkeypatch, "firefox", "all")  # pick every leftover offered
     rc.answer_yes(monkeypatch)
     pr.remove_program_and_residuals()
     assert profile not in deleted
@@ -192,7 +192,7 @@ def test_screen_says_which_check_failed(system, monkeypatch, capsys):
     deleted = []
     monkeypatch.setattr(pr, "delete_path_content", lambda p, delete_root=False: deleted.append(p) or True)
     monkeypatch.setattr(pr, "_search_packages", lambda q: [("apt", "firefox")])
-    rc.type_in(monkeypatch, "firefox")
+    rc.type_in(monkeypatch, "firefox", "all")  # pick every leftover offered
     rc.answer_yes(monkeypatch)
     pr.remove_program_and_residuals()
     assert profile not in deleted

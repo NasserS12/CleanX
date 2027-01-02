@@ -30,8 +30,9 @@ To add a feature, create the module, then update `main.py` in three places: the 
 - **Deletions go through `delete_path_content()`** in `core/fs_utils.py`. It enforces the protected-path guard, Dry Run, and sudo. The README promises this holds for every deletion, so don't call `unlink`/`rmtree`/`rm` from modules.
   - For a directory it deletes only the children unless `delete_root=True`.
   - The protection check runs before the Dry Run check, so Dry Run reports `[BLOCKED]` accurately. Keep that order.
-  - Symlinks skip the protection check because only the link is removed. Broken symlinks need `is_symlink()`, since `exists()` is False for them.
+  - Symlinks skip the system-path check because only the link is removed. Broken symlinks need `is_symlink()`, since `exists()` is False for them.
   - The home directory is protected by exact match only. Don't add `/root` or the home directory to `_PROTECTED_PREFIXES`; that would block cleaning `~/.cache`.
+  - Inside home, `_is_protected_home_path()` (also for symlinks) refuses `_HOME_TOP_FOLDERS` themselves (`~/.config`, `~/.local`, `~/.local/share`, `~/.cache`, `~/snap`, `~/.var`; their contents stay cleanable) and `_HOME_SECRET_FOLDERS` with everything in them (`~/.ssh`, `~/.gnupg`, `~/.pki`, `~/.password-store`, `~/.local/share/keyrings`, `~/.aws`, `~/.kube`, `~/.docker`).
 - **Mutating commands go through `_run(cmd, use_sudo)`**, which handles Dry Run and returns a bool. It discards output. Package managers (`apt-get`, `apt`, `dpkg`, `snap`, `flatpak`) run without a time limit; everything else gets 60 seconds unless the caller passes `timeout=` (seconds, or `None` for no limit). Read-only queries call `subprocess` directly, and so still run in Dry Run.
 - **Parsing apt/dpkg output:** pass `env=_apt_env()` to force the C locale; otherwise matching English text silently fails on localized systems.
 - **Home directory:** use `get_user_home()`, not `Path.home()`, so `sudo python3 main.py` targets the invoking user (`SUDO_USER`).
@@ -39,7 +40,7 @@ To add a feature, create the module, then update `main.py` in three places: the 
 
 ### Program removal (`modules/program_removal.py`)
 
-This is the most complex module. It searches APT/Snap/Flatpak, blocks any package that is in `_CRITICAL_PACKAGES` (exact names) or starts with an entry of `_CRITICAL_PREFIXES` (kernels, kernel modules, GRUB, shim), including every package the APT simulation would also remove, then finds leftover files via XDG paths, `_PKG_ALIASES` (for apps whose folder name differs from the package name), and a word-boundary match on folder names. A folder that another installed copy of the same program still uses is never offered (`_owned_by_other_copy()`, with `_installed_copies()`): `~/snap/<name>` while that snap is installed, `~/.var/app/<id>` while that Flatpak is installed, and shared folders (`~/.config/...`, `~/.<name>`) while any other copy is installed, since classic snaps use them too. If a package manager query fails, its folders are kept (fail closed).
+This is the most complex module. It searches APT/Snap/Flatpak, blocks any package that is in `_CRITICAL_PACKAGES` (exact names) or starts with an entry of `_CRITICAL_PREFIXES` (kernels, kernel modules, signed images, kernel metapackage variants, GRUB, shim), including every package the APT simulation would also remove; snaps are also blocked by `_is_critical_snap()` (snapd, `bare`, `core` plus digits, `gnome-*`, `mesa-*`, `gtk-common-themes`). It then finds leftover files via XDG paths and `_PKG_ALIASES` (for apps whose folder name differs from the package name), by whole folder name with case ignored; there is no partial match. Protected folders are never offered. The user picks leftovers with `ask_selection()` and confirms the chosen paths (default No). Snaps are removed without `--purge`, so snapd keeps its automatic snapshot. A folder that another installed copy of the same program still uses is never offered (`_owned_by_other_copy()`, with `_installed_copies()`): `~/snap/<name>` while that snap is installed, `~/.var/app/<id>` while that Flatpak is installed, and shared folders (`~/.config/...`, `~/.<name>`) while any other copy is installed, since classic snaps use them too. If a package manager query fails, its folders are kept (fail closed).
 
 ## Testing
 
@@ -49,11 +50,15 @@ Tests use `tmp_path` and patch names where they are looked up, e.g. `core.fs_uti
 
 After finishing any task (merge, delete, release, fix), update the Status section before ending.
 
-v1.2.0 is released (2026-12-30, annotated tag on `main` @ 7033b3f, the merge of PR #4; GitHub Release "CleanX v1.2.0: safety fixes" is Latest; CI passed). `dev` equals `main`, and `release/v1.2.0` is deleted. What changed is in `CHANGELOG.md`. Next is v2.0.0.
+v1.2.0 is released (2026-12-30, annotated tag on `main` @ 7033b3f, the merge of PR #4; GitHub Release "CleanX v1.2.0: safety fixes"; CI passed). What changed is in `CHANGELOG.md`.
+
+v1.2.1 is released (2027-01-02, annotated tag on `main` @ a2d6071, the merge of PR #5 from `hotfix/v1.2.1`; GitHub Release published by the user). A review of option 7 found critical bugs in v1.2.0; fixed one commit each: A home guard (top-level and secret folders), B snapd and base snaps critical, C exact leftover names plus a choice per folder, D `snap remove` without `--purge` and a restore hint, E more critical packages (headers and server metapackages by exact name) and the `linux-signed-` prefix, F no "Safe to remove" before the APT simulation. `main` is merged into `dev`. The sidebar UI work (`feature/sidebar-ui`) was deleted by the user and is not continued. Next is v2.0.0.
 
 ### Open issues
 
 - Not yet tried on a real system: the zram swap cycle, a `swapoff` longer than 60 seconds, answering Yes to Command History or Trash in User Cache Sweeper, Flatpak removal, and the deb versions of Brave, Vivaldi, Edge and Opera (their package names are not in this machine's APT sources) [CHECK].
+- Program Deep Removal, left for v2.0.0 from the v1.2.1 review: G, a single search match is chosen without asking (typing "ssh" picks `ssh-import-id`); H, `flatpak uninstall` always runs with sudo, so a per-user Flatpak may not be the one removed [CHECK].
+- v1.2.1 not yet tried on a real system: `snap remove` without `--purge` saving the snapshot, and `snap restore` after it [CHECK].
 - Program Deep Removal recognizes copies of one program by name only (Flatpak: last part of the ID), so `google-chrome-stable` and `com.google.Chrome` count as different programs [CHECK].
 
 ### Next steps
